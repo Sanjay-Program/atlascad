@@ -16378,6 +16378,23 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         ),
                     );
                 }
+                if engine_id.as_str() == "swmm" && atlas_engine_manager::swmm::available().is_some()
+                {
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(120).clamp(5, 300),
+                    );
+                    return adapter_benchmark_response(
+                        "swmm",
+                        atlas_engine_manager::swmm::run_normal_depth_benchmark(timeout).map(|b| {
+                            (
+                                serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                b.elapsed_ms,
+                                b.accuracy_score,
+                                b.provenance_hash,
+                            )
+                        }),
+                    );
+                }
                 if engine_id.as_str() == "modflow"
                     && atlas_engine_manager::modflow::available().is_some()
                 {
@@ -19701,6 +19718,10 @@ fn real_adapter_health(engine_id: &str) -> Option<serde_json::Value> {
         "opendss" => {
             let (executable, version) = atlas_engine_manager::opendss::available()?;
             (executable, Some(version), "OpenDSS via OpenDSSDirect")
+        }
+        "swmm" => {
+            let (executable, version) = atlas_engine_manager::swmm::available()?;
+            (executable, Some(version), "EPA SWMM via PySWMM")
         }
         _ => return None,
     };
