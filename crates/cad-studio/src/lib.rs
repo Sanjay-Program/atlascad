@@ -16358,6 +16358,26 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         ),
                     );
                 }
+                if engine_id.as_str() == "opendss"
+                    && atlas_engine_manager::opendss::available().is_some()
+                {
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(60).clamp(5, 180),
+                    );
+                    return adapter_benchmark_response(
+                        "opendss",
+                        atlas_engine_manager::opendss::run_feeder_voltage_benchmark(timeout).map(
+                            |b| {
+                                (
+                                    serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                    b.elapsed_ms,
+                                    b.accuracy_score,
+                                    b.provenance_hash,
+                                )
+                            },
+                        ),
+                    );
+                }
                 if engine_id.as_str() == "modflow"
                     && atlas_engine_manager::modflow::available().is_some()
                 {
@@ -19677,6 +19697,10 @@ fn real_adapter_health(engine_id: &str) -> Option<serde_json::Value> {
         "modflow" => {
             let (executable, version) = atlas_engine_manager::modflow::available()?;
             (executable, Some(version), "MODFLOW 6 via FloPy")
+        }
+        "opendss" => {
+            let (executable, version) = atlas_engine_manager::opendss::available()?;
+            (executable, Some(version), "OpenDSS via OpenDSSDirect")
         }
         _ => return None,
     };

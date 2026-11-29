@@ -139,7 +139,7 @@ AtlasCAD is organized as an atomic Cargo workspace consisting of 40 modular Rust
 | `crates/cad-cli` | Headless CLI for geometric processing, format translation, and batch CAE/CAM container jobs. |
 | `crates/cad-io` | Validated binary STL and STEP AP214 interchange engine. |
 | `crates/atlas-asset-manager` | Multi-tier content-addressable asset registry, permissions, parametric schemas, and component forking. |
-| `crates/atlas-engine-manager` | 12 real engine adapters (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW) + 12 engine entries that refuse |
+| `crates/atlas-engine-manager` | 13 real engine adapters (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS) + 8 engine entries that refuse |
 | `crates/atlas-dependency-graph` | Engineering provenance graph with transitive staleness detection. |
 | `crates/atlas-simulation-core` | Advanced simulation solvers: modal vibration, steady-state thermal, and bolted fastener joints. |
 | `crates/atlas-audit` | Tamper-evident audit chain that supports local traceability checks against ISO 9001, AS9100 and 21 CFR Part 11 criteria; it issues no certification. |

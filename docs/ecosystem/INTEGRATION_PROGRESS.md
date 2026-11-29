@@ -9,7 +9,7 @@ they have been replaced with the measured state below.
 | Status | Meaning |
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
-| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice and Gmsh, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT or MODFLOW library for those nine. General job execution does not exist, so `/api/engines/run` refuses with `501`. |
+| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice and Gmsh, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW or OpenDSS library for those ten. General job execution does not exist, so `/api/engines/run` refuses with `501`. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
 ## Registry (24 engines)
@@ -29,7 +29,7 @@ they have been replaced with the measured state below.
 | `energyplus` | Building energy | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
 | `kicad` | PCB | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
 | `pandapower` | Power systems | **BENCHMARK ADAPTER** (`atlas-engine-manager::pandapower`) | Refuses (`501`) | Real pandapower 3.2.1 two-bus power flow, 2.5e-14 % from the exact voltage root, 5 iterations |
-| `opendss` | Distribution | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
+| `opendss` | Distribution | **BENCHMARK ADAPTER** (`atlas-engine-manager::opendss`, through OpenDSSDirect) | Refuses (`501`) | Real OpenDSSDirect 0.9.4 three-phase feeder: load bus 0.999356359442962 pu vs the quadratic root 0.9993562956388551 pu (6.4e-6 %), losses 0.6439117296954501 kW vs `3 I² R` 0.643911805562509 kW |
 | `cantera` | Chemical kinetics | **BENCHMARK ADAPTER** (`atlas-engine-manager::cantera`) | Refuses (`501`) | Real Cantera 3.2.0 thermochemistry: methane LHV 802.557 kJ/mol vs the standard 802.3 (0.032 %), flame temperature 2,224.6 K |
 | `dwsim` | Process flowsheet | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
 | `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER** (`atlas-engine-manager::rdkit`) | Refuses (`501`) | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses |
@@ -44,10 +44,10 @@ they have been replaced with the measured state below.
 ## Summary
 
 - **3** built-in engines verified by tests.
-- **12** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
-  Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW); nine of them are library
-  adapters driven through a separate Python interpreter.
-- **9** registry entries with no execution adapter; they refuse instead of returning a result.
+- **13** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
+  Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS); ten of them are
+  library adapters driven through a separate Python interpreter.
+- **8** registry entries with no execution adapter; they refuse instead of returning a result.
 
 Adding an engine means implementing a process adapter that runs the real binary and parses its
 output, then verifying it against a closed-form or published reference. Registering a row in the

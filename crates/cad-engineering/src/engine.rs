@@ -429,13 +429,15 @@ impl EngineRegistry {
             id: EngineId::new("opendss"),
             name: "OpenDSS Distribution Grid Solver".to_string(),
             discipline: EngineDiscipline::Power,
-            version: "9.6.1".to_string(),
+            version: "0.9.4".to_string(),
             license: "BSD-3-Clause".to_string(),
             license_tier: LicenseTier::TierAPermissive,
-            execution_model: ExecutionModel::CAbi,
+            // The C API is reached through the OpenDSSDirect Python bindings, so the adapter
+            // imports the module instead of loading a shared object itself.
+            execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::PowerFlow],
             available: true,
-            binary_path: Some("/usr/lib/libdss_capi.so".to_string()),
+            binary_path: None,
             description: "High-speed electrical power distribution system simulation, harmonics, and DER integration.".to_string(),
         });
 
