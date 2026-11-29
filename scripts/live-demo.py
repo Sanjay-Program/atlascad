@@ -510,6 +510,7 @@ def run_live_demo() -> None:
             "modflow": ("error_percent", 1e-6),
             "opendss": ("error_percent", 1e-4),
             "swmm": ("error_percent", 0.05),
+            "jsbsim": ("error_percent", 1.0),
         }
         for engine_id, (error_key, tolerance) in library_engines.items():
             result = None

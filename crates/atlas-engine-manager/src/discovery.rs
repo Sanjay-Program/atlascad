@@ -66,6 +66,7 @@ impl EngineDiscovery {
             "modflow" => crate::modflow::available()?,
             "opendss" => crate::opendss::available()?,
             "swmm" => crate::swmm::available()?,
+            "jsbsim" => crate::jsbsim::available()?,
             _ => return None,
         };
         Some(python)
@@ -179,7 +180,7 @@ mod tests {
     /// `library_interpreter`.
     #[test]
     fn discovery_agrees_with_every_library_adapter() {
-        let probes: [(&str, bool); 11] = [
+        let probes: [(&str, bool); 12] = [
             ("pandapower", crate::pandapower::available().is_some()),
             ("cantera", crate::cantera::available().is_some()),
             ("opensees", crate::opensees::available().is_some()),
@@ -191,6 +192,7 @@ mod tests {
             ("modflow", crate::modflow::available().is_some()),
             ("opendss", crate::opendss::available().is_some()),
             ("swmm", crate::swmm::available().is_some()),
+            ("jsbsim", crate::jsbsim::available().is_some()),
         ];
         let reports = EngineDiscovery::discover_all();
         for (engine_id, available) in probes {

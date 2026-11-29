@@ -16395,6 +16395,24 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         }),
                     );
                 }
+                if engine_id.as_str() == "jsbsim"
+                    && atlas_engine_manager::jsbsim::available().is_some()
+                {
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(90).clamp(5, 240),
+                    );
+                    return adapter_benchmark_response(
+                        "jsbsim",
+                        atlas_engine_manager::jsbsim::run_atmosphere_benchmark(timeout).map(|b| {
+                            (
+                                serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                b.elapsed_ms,
+                                b.accuracy_score,
+                                b.provenance_hash,
+                            )
+                        }),
+                    );
+                }
                 if engine_id.as_str() == "modflow"
                     && atlas_engine_manager::modflow::available().is_some()
                 {
@@ -19722,6 +19740,10 @@ fn real_adapter_health(engine_id: &str) -> Option<serde_json::Value> {
         "swmm" => {
             let (executable, version) = atlas_engine_manager::swmm::available()?;
             (executable, Some(version), "EPA SWMM via PySWMM")
+        }
+        "jsbsim" => {
+            let (executable, version) = atlas_engine_manager::jsbsim::available()?;
+            (executable, Some(version), "JSBSim Python bindings")
         }
         _ => return None,
     };

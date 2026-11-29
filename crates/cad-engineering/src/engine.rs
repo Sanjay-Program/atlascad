@@ -509,13 +509,14 @@ impl EngineRegistry {
             id: EngineId::new("jsbsim"),
             name: "JSBSim Flight Dynamics Model".to_string(),
             discipline: EngineDiscipline::Aerospace,
-            version: "1.2.0".to_string(),
+            version: "1.3.3".to_string(),
             license: "LGPL-2.1".to_string(),
             license_tier: LicenseTier::TierBWeakCopyleft,
+            // JSBSim is driven through its Python bindings, not an installed CLI.
             execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::FlightDynamics],
             available: true,
-            binary_path: Some("/usr/bin/JSBSim".to_string()),
+            binary_path: None,
             description: "6-DOF non-linear flight dynamics, aerodynamic control surfaces, and atmospheric trajectory simulation.".to_string(),
         });
 
