@@ -51,7 +51,9 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 | MuJoCo free fall | **Partial / verified** | Python-library adapter: a 1 kg mass dropped from 10 m for 100,000 steps at 10 µs reaches 5.094950949999747 m against `z₀ − ½ g t²` = 5.095 m (9.6 × 10⁻⁴ %) on 4.0.1 |
 | EPANET pipe hydraulics | **Partial / verified** | Python-library adapter through WNTR: a 1 km × 300 mm pipe at C = 100 gives a 97.10618591308594 m junction head against Hazen-Williams 97.10614270189 m (4.4 × 10⁻⁵ %) on 1.5.0 |
 | IfcOpenShell wall geometry | **Partial / verified** | Python-library adapter: an IFC4 wall 2 × 3 × 0.2 m is built through the API, re-read through `ifcopenshell.geom` and its 12 triangles enclose 1.2000000000000002 m³ against the analytic 1.2 m³ on 0.9.0.post1 |
-| OpenFOAM, SU2, EnergyPlus, other engines | **Refused** | 11 registry entries have no adapter; `/api/engines/*` returns 501 with "no solver was run". See `PR-008` |
+| OCCT B-Rep booleans and mass properties | **Verified** | `/api/engines/benchmark` for `occt` cuts a 6 mm bore through a 40×30×20 mm box in pythonocc-core 8.0.1.2: volume 21,738.05328941535 mm³ against `a·b·c − πr²h` = 21,738.053289415348 mm³ (1.7 × 10⁻¹⁴ %), surface area within 1.6 × 10⁻¹⁴ % and the centroid at the box centre |
+| MODFLOW 6 groundwater flow | **Verified** | `/api/engines/benchmark` for `modflow` runs FloPy 3.12.0 with `mf6` 6.8.1 on a ten-cell confined aquifer: heads reproduce the linear profile to 1.4 × 10⁻¹⁴ m and the 111.11111111111144 m³/day boundary inflow matches Darcy's law (111.11111111111111 m³/day) |
+| OpenFOAM, SU2, EnergyPlus, other engines | **Refused** | 9 registry entries have no adapter; `/api/engines/*` returns 501 with "no solver was run". See `PR-008` |
 | Regulatory certification / sign-off | **Absent** | `/api/report` returns a `DRAFT_NOT_RELEASED` report with measured volume and unassessed mass; no sign-offs are created |
 
 ## Agents and automation

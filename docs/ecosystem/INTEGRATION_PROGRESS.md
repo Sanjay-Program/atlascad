@@ -9,7 +9,7 @@ they have been replaced with the measured state below.
 | Status | Meaning |
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
-| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice and Gmsh, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET or IfcOpenShell library for those seven. General job execution does not exist, so `/api/engines/run` refuses with `501`. |
+| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice and Gmsh, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT or MODFLOW library for those nine. General job execution does not exist, so `/api/engines/run` refuses with `501`. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
 ## Registry (24 engines)
@@ -38,16 +38,16 @@ they have been replaced with the measured state below.
 | `mujoco` | Robotics dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::mujoco`) | Refuses (`501`) | Real MuJoCo 4.0.1 free fall: 5.094950949999747 m vs `z₀ − ½ g t²` 5.095 m (9.6e-4 %) |
 | `epanet` | Water hydraulics | **BENCHMARK ADAPTER** (`atlas-engine-manager::epanet`, through WNTR) | Refuses (`501`) | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %) |
 | `epaswmm` | Stormwater | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
-| `modflow` | Groundwater | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
-| `occt` | STEP interchange | **NOT IMPLEMENTED** | Refuses (`501`) | STEP read/write is handled by `cad-io`, not by OCCT |
+| `modflow` | Groundwater | **BENCHMARK ADAPTER** (`atlas-engine-manager::modflow`, through FloPy) | Refuses (`501`) | Real MODFLOW 6 (Flopy 3.12.0, `mf6` 6.8.1) ten-cell confined aquifer: heads match the linear profile to 1.4e-13 %, boundary inflow 111.11111111111144 m³/day vs Darcy's law 111.11111111111111 m³/day |
+| `occt` | B-Rep kernel | **BENCHMARK ADAPTER** (`atlas-engine-manager::occt`, through pythonocc-core) | Refuses (`501`) | Real OCCT 8.0.1.2 boolean cut: volume 21,738.05328941535 mm³ vs `a·b·c − πr²h` 21,738.053289415348 mm³ (1.7e-14 %), surface area and centre of mass checked too |
 
 ## Summary
 
 - **3** built-in engines verified by tests.
-- **10** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
-  Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell); seven of them are library adapters driven
-  through a separate Python interpreter.
-- **11** registry entries with no execution adapter; they refuse instead of returning a result.
+- **12** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
+  Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW); nine of them are library
+  adapters driven through a separate Python interpreter.
+- **9** registry entries with no execution adapter; they refuse instead of returning a result.
 
 Adding an engine means implementing a process adapter that runs the real binary and parses its
 output, then verifying it against a closed-form or published reference. Registering a row in the

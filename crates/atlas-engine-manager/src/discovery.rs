@@ -190,10 +190,16 @@ mod tests {
         ];
         let reports = EngineDiscovery::discover_all();
         for (engine_id, available) in probes {
-            let report = reports
+            let matches: Vec<&EngineDiscoveryReport> = reports
                 .iter()
-                .find(|report| report.engine_id == engine_id)
-                .unwrap_or_else(|| panic!("{engine_id} has no discovery report"));
+                .filter(|report| report.engine_id == engine_id)
+                .collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "{engine_id} must have exactly one discovery report"
+            );
+            let report = matches[0];
             if available {
                 assert_eq!(
                     report.status, "installed",

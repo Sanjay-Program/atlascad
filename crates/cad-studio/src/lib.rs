@@ -16346,14 +16346,16 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                     );
                     return adapter_benchmark_response(
                         "occt",
-                        atlas_engine_manager::occt::run_boolean_volume_benchmark(timeout).map(|b| {
-                            (
-                                serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
-                                b.elapsed_ms,
-                                b.accuracy_score,
-                                b.provenance_hash,
-                            )
-                        }),
+                        atlas_engine_manager::occt::run_boolean_volume_benchmark(timeout).map(
+                            |b| {
+                                (
+                                    serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                    b.elapsed_ms,
+                                    b.accuracy_score,
+                                    b.provenance_hash,
+                                )
+                            },
+                        ),
                     );
                 }
                 if engine_id.as_str() == "modflow"

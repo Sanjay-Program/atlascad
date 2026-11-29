@@ -96,7 +96,12 @@ pub fn run_confined_aquifer_benchmark(timeout: Duration) -> Result<ModflowBenchm
     let heads_m: Vec<f64> = result
         .get("heads_m")
         .and_then(serde_json::Value::as_array)
-        .map(|values| values.iter().filter_map(serde_json::Value::as_f64).collect())
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(serde_json::Value::as_f64)
+                .collect()
+        })
         .ok_or("MODFLOW returned no heads")?;
     if heads_m.len() != COLUMNS {
         return Err(format!(
@@ -154,8 +159,7 @@ fn node_spacing_m() -> f64 {
 fn analytic_heads_m() -> Vec<f64> {
     (0..COLUMNS)
         .map(|index| {
-            HEAD_LEFT_M
-                + (HEAD_RIGHT_M - HEAD_LEFT_M) * index as f64 / (COLUMNS - 1) as f64
+            HEAD_LEFT_M + (HEAD_RIGHT_M - HEAD_LEFT_M) * index as f64 / (COLUMNS - 1) as f64
         })
         .collect()
 }

@@ -25,13 +25,15 @@ curl -s -X POST http://127.0.0.1:7781/api/engines/benchmark \
 
 The adapter writes the deck/netlist/script into a temporary directory, runs the real solver with a
 timeout, parses the solver's own output and compares it with the closed-form answer. CalculiX,
-ngspice and Gmsh are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET and
-IfcOpenShell are libraries, so their adapters run a fixed script in the separate interpreter named
-by `ATLAS_PYTHON` and parse the JSON it prints.
+ngspice and Gmsh are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
+IfcOpenShell, OCCT and MODFLOW are libraries, so their adapters run a fixed script in the separate
+interpreter named by `ATLAS_PYTHON` and parse the JSON it prints. MODFLOW additionally needs the
+`mf6` executable, found from `ATLAS_MF6`, `MF6_EXE`, the interpreter's own `bin` directory or
+`PATH`.
 When the solver or module is absent the endpoint returns `501` with "no solver was run"; it never
 synthesises a score.
 
-## Measured 2026-11-27
+## Measured 2026-11-27 (OCCT and MODFLOW rows: 2026-11-29)
 
 | Engine | Version | Case | Measured | Closed-form reference | Deviation | Wall time | Provenance |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -48,6 +50,8 @@ synthesises a score.
 | MuJoCo | 4.0.1 | 1 kg point mass dropped from 10 m, 100,000 steps at 10 µs | Height after 1 s: 5.094950949999747 m | `z₀ − ½ g t²` = 5.095 m | 9.6 × 10⁻⁴ % (the integrator's truncation error) | 424 ms | `fnv1a64-77cd23226526a177` |
 | EPANET via WNTR | 1.5.0 | 1 km × 300 mm pipe at C = 100 between a 100 m reservoir and a 0.05 m³/s junction demand | Junction head 97.10618591308594 m, flow 0.05000000074505806 m³/s | Hazen-Williams head loss with EPANET's SI coefficient (10.667, exponents 1.852/4.871): 97.10614270189 m | 4.4 × 10⁻⁵ % | 1,145 ms | `fnv1a64-f110245f506efa0f` |
 | IfcOpenShell | 0.9.0.post1 | IFC4 wall 2 × 3 × 0.2 m built through the API, re-read through `ifcopenshell.geom` | 1.2000000000000002 m³ from 8 vertices and 12 triangles | `length × height × thickness` = 1.2 m³ | 0.0 % (identical float) | 423 ms | `fnv1a64-f896a20ed70abaad` |
+| OCCT via pythonocc-core | 8.0.1.2 | 40 × 30 × 20 mm box cut by a 6 mm-radius through-bore with `BRepAlgoAPI_Cut`, then `brepgprop.VolumeProperties` / `SurfaceProperties` | Volume 21,738.05328941535 mm³, area 5,727.787565803084 mm², centroid (20, 15, 10), `BRepCheck_Analyzer` valid | `a·b·c − πr²h` = 21,738.053289415348 mm³; box faces − 2 circles + bore wall = 5,727.787565803085 mm² | 1.7 × 10⁻¹⁴ % (volume) and 1.6 × 10⁻¹⁴ % (area) | 927 ms | `fnv1a64-254f15e74b24bff6` |
+| MODFLOW 6 via FloPy | 3.12.0 (engine `mf6` 6.8.1) | Ten-cell single-layer confined aquifer, 100 m cells, 10 m thick, 100 m wide, K = 10 m/day, constant heads 100 m and 90 m at the two end cells | Heads 100.0 … 90.0 m matching the linear profile to 1.4 × 10⁻¹⁴ m; boundary inflow 111.11111111111144 m³/day | `h₀ + (hₙ − h₀) i/(n−1)` and Darcy `K b w Δh / L` = 111.11111111111111 m³/day | 1.4 × 10⁻¹³ % (heads), 2.9 × 10⁻¹³ % (flow) | 1,616 ms | `fnv1a64-f60ec06c748fea9a` |
 
 Notes:
 
@@ -73,8 +77,8 @@ Notes:
 
 ## Not measured
 
-No benchmark exists for OpenFOAM, SU2, EnergyPlus, KiCad, OpenDSS, DWSIM, OpenVSP, JSBSim, SWMM,
-MODFLOW or OCCT: those 11 registry entries have no execution adapter under `/api/engines/*`, so the
-endpoint refuses with `501`. Memory ceilings and hardware-GPU frame times
+No benchmark exists for OpenFOAM, SU2, EnergyPlus, KiCad, OpenDSS, DWSIM, OpenVSP, JSBSim or SWMM:
+those 9 registry entries have no execution adapter under `/api/engines/*`, so the endpoint refuses
+with `501`. Memory ceilings and hardware-GPU frame times
 are also unmeasured; the headless frame-time figure on SwiftShader is recorded in PR-009 of the
 remediation backlog instead.

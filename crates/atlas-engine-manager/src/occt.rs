@@ -103,8 +103,8 @@ pub fn run_boolean_volume_benchmark(timeout: Duration) -> Result<OcctBenchmark, 
 
     let analytic_volume_mm3 = analytic_volume_mm3();
     let analytic_area_mm2 = analytic_area_mm2();
-    let error_percent = (measured_volume_mm3 - analytic_volume_mm3).abs() / analytic_volume_mm3
-        * 100.0;
+    let error_percent =
+        (measured_volume_mm3 - analytic_volume_mm3).abs() / analytic_volume_mm3 * 100.0;
     let area_error_percent =
         (measured_area_mm2 - analytic_area_mm2).abs() / analytic_area_mm2 * 100.0;
 
@@ -198,8 +198,8 @@ mod tests {
             eprintln!("SKIP: pythonocc-core is not importable in this environment");
             return Ok(());
         }
-        let result =
-            run_boolean_volume_benchmark(Duration::from_secs(180)).map_err(std::io::Error::other)?;
+        let result = run_boolean_volume_benchmark(Duration::from_secs(180))
+            .map_err(std::io::Error::other)?;
         assert!(result.valid_solid);
         assert!(
             result.error_percent < 1e-9,
@@ -226,9 +226,7 @@ mod tests {
                 "centroid {axis} is {measured} mm, expected {expected} mm"
             );
         }
-        assert!(
-            (result.mass_kg - result.measured_volume_mm3 * DENSITY_KG_M3 * 1e-9).abs() < 1e-12
-        );
+        assert!((result.mass_kg - result.measured_volume_mm3 * DENSITY_KG_M3 * 1e-9).abs() < 1e-12);
         assert!(result.provenance_hash.starts_with("fnv1a64-"));
         Ok(())
     }
