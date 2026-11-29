@@ -4,7 +4,7 @@
 
 
 > **Status correction (2026-11-29).** `ADAPTED` previously meant only "source identified".
-> Fourteen external projects now have execution adapters (benchmark scope); every other external
+> Fifteen external projects now have execution adapters (benchmark scope); every other external
 > row is `NO ADAPTER`. See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 | Engine ID | Canonical Upstream Repository | Pinned Release / Commit | Primary Language | License | Target Integration Path | Current Status |
@@ -30,7 +30,7 @@
 | **dwsim** | `https://github.com/DanWBR/dwsim` | `v8.6.0` | C# / .NET | GPL-3.0 | CLI / IPC bridge | **NO ADAPTER** |
 | **rdkit** | `https://github.com/rdkit/rdkit` | `Release_2024_03_1` | C++ | BSD-3-Clause | C++ library / Python adapter | **BENCHMARK ADAPTER** |
 | **openvsp** | `https://github.com/OpenVSP/OpenVSP` | `OpenVSP-3.38.0` | C++ | NASA Open Source 1.3 | CLI / VSP3 script generator | **NO ADAPTER** |
-| **jsbsim** | `https://github.com/JSBSim-Team/jsbsim` | `v1.2.0` | C++ | LGPL-2.1 | C++ bridge / CLI worker | **NO ADAPTER** |
+| **jsbsim** | `https://github.com/JSBSim-Team/jsbsim` | `v1.2.0` | C++ | LGPL-2.1 | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
 | **mujoco** | `https://github.com/google-deepmind/mujoco` | `3.1.5` | C | Apache-2.0 | C API / Native wrapper | **BENCHMARK ADAPTER** |
 | **epanet** | `https://github.com/USEPA/EPANET` | `v2.2.0` | C | Public Domain / CC0 | C API (`libepanet2`) / CLI | **BENCHMARK ADAPTER** |
 | **swmm** | `https://github.com/USEPA/Stormwater-Management-Model` | `v5.2.4` | C | Public Domain / CC0 | C API / CLI runner | **BENCHMARK ADAPTER** |

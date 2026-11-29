@@ -26,14 +26,14 @@ curl -s -X POST http://127.0.0.1:7781/api/engines/benchmark \
 The adapter writes the deck/netlist/script into a temporary directory, runs the real solver with a
 timeout, parses the solver's own output and compares it with the closed-form answer. CalculiX,
 ngspice and Gmsh are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
-IfcOpenShell, OCCT, MODFLOW, OpenDSS and SWMM are libraries, so their adapters run a fixed script in
-the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it prints. MODFLOW additionally needs the
+IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM and JSBSim are libraries, so their adapters run a fixed
+script in the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it prints. MODFLOW additionally needs the
 `mf6` executable, found from `ATLAS_MF6`, `MF6_EXE`, the interpreter's own `bin` directory or
 `PATH`.
 When the solver or module is absent the endpoint returns `501` with "no solver was run"; it never
 synthesises a score.
 
-## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS and SWMM rows: 2026-11-29)
+## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS, SWMM and JSBSim rows: 2026-11-29)
 
 | Engine | Version | Case | Measured | Closed-form reference | Deviation | Wall time | Provenance |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -54,6 +54,7 @@ synthesises a score.
 | OpenDSS via OpenDSSDirect | 0.9.4 | Three-phase 12.47 kV feeder, 1 km of 0.1 + j0.1 Ω line, 1 MW at unity power factor, source at a 1 GVA short-circuit level | Load bus 0.999356359442962 pu in 3 iterations, losses 0.6439117296954501 kW | Positive root of `|V_s|² = v² + 2(R P + X Q) + (R²+X²)|S|²/v²`: 0.9993562956388551 pu; `3 I² R` = 0.643911805562509 kW | 6.4 × 10⁻⁶ % (voltage), 1.2 × 10⁻⁵ % (losses) | 484 ms | `fnv1a64-565981e6e948296b` |
 | MODFLOW 6 via FloPy | 3.12.0 (engine `mf6` 6.8.1) | Ten-cell single-layer confined aquifer, 100 m cells, 10 m thick, 100 m wide, K = 10 m/day, constant heads 100 m and 90 m at the two end cells | Heads 100.0 … 90.0 m matching the linear profile to 1.4 × 10⁻¹⁴ m; boundary inflow 111.11111111111144 m³/day | `h₀ + (hₙ − h₀) i/(n−1)` and Darcy `K b w Δh / L` = 111.11111111111111 m³/day | 1.4 × 10⁻¹³ % (heads), 2.9 × 10⁻¹³ % (flow) | 1,616 ms | `fnv1a64-f60ec06c748fea9a` |
 | EPA SWMM via PySWMM | 2.0.1 (engine 5.2.4) | One 100 m × 0.5 m circular conduit on a 0.5 % grade, n = 0.013, free outfall, constant 0.1 m³/s dry-weather inflow, dynamic-wave routing for six simulated hours | Steady depth 0.21197301723800868 m (42.4 % of the diameter) after 359 reporting steps, flow 0.09999999999999978 m³/s | Manning's normal depth for the same discharge, by bisecting the partly-full central angle: 0.211986104203291 m | 6.2 × 10⁻³ % (depth), 2.2 × 10⁻¹³ % (flow) | 121 ms | `fnv1a64-575f7d4cb48e4b0e` |
+| JSBSim (Python bindings) | 1.3.3 | Standard atmosphere sampled at 0, 5,000, 10,000, 15,000, 25,000, 36,089 and 45,000 ft through `atmosphere/T-R`, `P-psf`, `rho-slugs_ft3` and `a-fps` | Sea level 288.15 K, 101,325.54 Pa, 1.22501 kg/m³, 340.294 m/s; 45,000 ft 216.65 K, 14,816.5 Pa, 0.238246 kg/m³ | 1976 ISA: `T₀ − L h` and `p₀ (T/T₀)^(g/RL)` below 11 km, 216.65 K and `22 632.06 · exp(−g Δh/(R T))` above; density and sound speed from the ideal-gas law | 0.47 % (pressure and density), 0.057 % (temperature), 0.028 % (sound speed) | 141 ms | `fnv1a64-c2eb96caf69d9e1a` |
 
 Notes:
 
@@ -73,13 +74,17 @@ Notes:
   flame temperature is reported as computed and carries no accuracy claim.
 - The OpenSees case is a linear-elastic beam under a tip point load, which the element formulation
   represents exactly; the deviation is solver round-off, not a discretisation study.
+- The JSBSim row covers its standard-atmosphere model only. JSBSim's trim solver rejects the bundled
+  `c172x` and `A4` models in 1.3.3 ("udot does not appear to be trimmable"), so no trimmed flight
+  path is claimed. The 0.47 % in the stratosphere is the 5,000 ft atmosphere table being
+  interpolated instead of the exponential evaluated, not solver error.
 - Wall times are single runs on a shared 8-core host and are indicative only.
 - `provenance_hash` is FNV-1a over the deck/netlist plus the solver's output file. It is a content
   digest for reproducing a run, not a signature or a certification.
 
 ## Not measured
 
-No benchmark exists for OpenFOAM, SU2, EnergyPlus, KiCad, DWSIM, OpenVSP or JSBSim: those 7
+No benchmark exists for OpenFOAM, SU2, EnergyPlus, KiCad, DWSIM or OpenVSP: those 6
 registry entries have no execution adapter under `/api/engines/*`, so the endpoint refuses with
 `501`. Memory ceilings and hardware-GPU frame times
 are also unmeasured; the headless frame-time figure on SwiftShader is recorded in PR-009 of the

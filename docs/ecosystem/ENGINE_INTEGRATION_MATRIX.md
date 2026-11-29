@@ -5,7 +5,7 @@
 > **Status correction (2026-11-29).** Rows below were previously marked `ADAPTED` without an
 > execution adapter. Status now reflects what has actually run: `BUILT-IN / TESTED`, `BENCHMARK
 > ADAPTER` (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
-> IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM) or `NO ADAPTER`. See
+> IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim) or `NO ADAPTER`. See
 > [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
@@ -35,7 +35,7 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **DWSIM** | Chemical Engineering| Steady-state chemical process flowsheets, distillation | Process-Isolated CLI | DWSIM flowsheet XML | Stream compositions, enthalpy | 4 Cores, 8 GB | **NO ADAPTER** |
 | **RDKit** | Molecular Modeling | 2D SMILES parsing, 3D conformer generation, MMFF94 forcefield | C++ ABI / Subprocess | SMILES, SDF, MOL | PDB, 3D MOL coordinates | 2 GB RAM | **BENCHMARK ADAPTER** |
 | **OpenVSP** | Aerospace | Parametric aircraft geometry, vortex lattice aerodynamics | Process-Isolated CLI | `.vsp3` geometric definition | Aero polar data, STL | 4 Cores | **NO ADAPTER** |
-| **JSBSim** | Aerospace | 6-DOF atmospheric flight dynamics simulation | C++ / CLI Subprocess | Flight dynamics model XML | State telemetry CSV | Real-time | **NO ADAPTER** |
+| **JSBSim** | Aerospace | 6-DOF atmospheric flight dynamics simulation | C++ / CLI Subprocess | Flight dynamics model XML | State telemetry CSV | Real-time | **BENCHMARK ADAPTER** |
 | **MuJoCo** | Robotics | Articulated multibody contact physics, forward/inverse dynamics | C ABI / Native Wrapper | MJCF XML, URDF | Generalized coordinates $q$, $\tau$ | 60 FPS real-time | **BENCHMARK ADAPTER** |
 | **EPANET** | Environmental | Water distribution hydraulics, water age, chlorine decay | C ABI / Process-Isolated | EPANET `.inp` | Junction pressures, pipe flows | Fast stack | **BENCHMARK ADAPTER** |
 | **EPA SWMM** | Environmental | Stormwater urban catchment runoff, sewer routing | C ABI / Process-Isolated | SWMM `.inp` | Hydrographs, overflow volume | Fast stack | **BENCHMARK ADAPTER** |
