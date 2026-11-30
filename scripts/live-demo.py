@@ -64,6 +64,7 @@ def http_request(
     path: str,
     body: dict | None = None,
     origin: str | None = None,
+    timeout: float = 15,
 ) -> dict:
     url = f"http://127.0.0.1:{port}{path}"
     headers = {}
@@ -79,7 +80,7 @@ def http_request(
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             content_type = resp.headers.get("Content-Type", "")
             raw = resp.read()
             if "json" in content_type:
@@ -511,12 +512,15 @@ def run_live_demo() -> None:
             "opendss": ("error_percent", 1e-4),
             "swmm": ("error_percent", 0.05),
             "jsbsim": ("error_percent", 1.0),
+            "openfoam": ("error_percent", 1e-5),
         }
         for engine_id, (error_key, tolerance) in library_engines.items():
             result = None
             refused = False
             try:
-                result = http_request(port, "POST", "/api/engines/benchmark", body={"engine_id": engine_id})
+                # OpenFOAM meshes and time-steps a transient case, so it needs minutes not seconds.
+                request_timeout = 300 if engine_id == "openfoam" else 15
+                result = http_request(port, "POST", "/api/engines/benchmark", body={"engine_id": engine_id}, timeout=request_timeout)
             except RuntimeError as err:
                 refused = "501" in str(err) and "no solver was run" in str(err)
             if result:

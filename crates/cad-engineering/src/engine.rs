@@ -296,13 +296,14 @@ impl EngineRegistry {
             id: EngineId::new("openfoam"),
             name: "OpenFOAM CFD Solver".to_string(),
             discipline: EngineDiscipline::Cfd,
-            version: "v11".to_string(),
+            version: "v2412".to_string(),
             license: "GPL-3.0".to_string(),
             license_tier: LicenseTier::TierCStrongCopyleft,
             execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::CfdIncompressible],
             available: true,
-            binary_path: Some("/opt/openfoam11/bin/simpleFoam".to_string()),
+            // Found through ATLAS_OPENFOAM or PATH; there is no fixed installation path.
+            binary_path: None,
             description:
                 "Computational fluid dynamics, turbulence modeling, and multiphase flow simulation."
                     .to_string(),

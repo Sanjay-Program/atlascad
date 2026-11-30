@@ -117,11 +117,29 @@ impl EngineDiscovery {
                 continue;
             }
 
-            // 3. Check for binary on system
+            // 3. OpenFOAM is a whole installation, not a single binary: the prefix that holds
+            // `bin/icoFoam` also supplies the `etc/` tree the binaries read at start-up.
+            if engine_id == "openfoam" {
+                let found = crate::openfoam::available();
+                reports.push(EngineDiscoveryReport {
+                    engine_id,
+                    name,
+                    status: if found.is_some() {
+                        "installed".to_string()
+                    } else {
+                        "not_installed".to_string()
+                    },
+                    executable_path: found.map(|(exe, _version)| exe.display().to_string()),
+                    source_path: None,
+                    guide,
+                });
+                continue;
+            }
+
+            // 4. Check for binary on system
             let exe_name = match engine_id.as_str() {
                 "calculix" => "ccx",
                 "gmsh" => "gmsh",
-                "openfoam" => "simpleFoam",
                 "su2" => "SU2_CFD",
                 "ngspice" => "ngspice",
                 "kicad" => "kicad-cli",
@@ -138,7 +156,7 @@ impl EngineDiscovery {
 
             let exe_path = Self::find_executable(exe_name);
 
-            // 4. Check for downloaded source directory in third_party/sources/<engine_id>
+            // 5. Check for downloaded source directory in third_party/sources/<engine_id>
             let source_dir = Path::new("third_party/sources").join(&engine_id);
             let has_source = source_dir.exists() && source_dir.is_dir();
 
@@ -180,7 +198,7 @@ mod tests {
     /// `library_interpreter`.
     #[test]
     fn discovery_agrees_with_every_library_adapter() {
-        let probes: [(&str, bool); 12] = [
+        let probes: [(&str, bool); 13] = [
             ("pandapower", crate::pandapower::available().is_some()),
             ("cantera", crate::cantera::available().is_some()),
             ("opensees", crate::opensees::available().is_some()),
@@ -193,6 +211,7 @@ mod tests {
             ("opendss", crate::opendss::available().is_some()),
             ("swmm", crate::swmm::available().is_some()),
             ("jsbsim", crate::jsbsim::available().is_some()),
+            ("openfoam", crate::openfoam::available().is_some()),
         ];
         let reports = EngineDiscovery::discover_all();
         for (engine_id, available) in probes {
