@@ -19,7 +19,7 @@ invented ROI and no claim that a commercial product has been replaced.
 | Prepare a print | Cura / PrusaSlicer | FDM/SLA/SLM profiles, slice, supports, 3MF | slice → 3MF | profile + slice tests | `atlas-additive` tests | no printer link, limited preview evidence |
 | Review with a colleague | Email + PDF | token-gated live session, 3D pins, leases | share → token → edit | 401/200 boundary, same-origin enforcement | 21 share assertions, browser | no accounts, no merge, no revocation without restart |
 | Trace decisions | PLM / QMS | revisions, audit chain, command history, reports | edit → revision → report → audit | hash-chained audit tests; real command timestamps now | audit + report tests | no signatures, no IdP, no retention policy |
-| Run an external solver | CalculiX / OpenFOAM install | engine registry and guides | — | — | 24 entries, 24 guides, 15 benchmark adapters | **jobs still return 501** |
+| Run an external solver | CalculiX / OpenFOAM install | engine registry and guides | — | — | 24 entries, 24 guides, 16 benchmark adapters | **jobs still return 501** |
 | Hand off to Blender/Unity/Resolve | manual export | glTF/USD/EDL/FCPXML/LUT writers | export bytes | format tests | `atlas-interchange` | no host-application round trip |
 
 ---
@@ -33,11 +33,11 @@ invented ROI and no claim that a commercial product has been replaced.
    single document file with no database.
 3. **Breadth of analytical engineering models.** 140 analytical solvers with 213 unit tests, exposed
    through a single local API.
-4. **Test density in critical logic.** 929 workspace tests, an 11-fixture analytic corpus, and a
-   1,576-assertion live harness.
+4. **Test density in critical logic.** 932 workspace tests, an 11-fixture analytic corpus, and a
+   1,579-assertion live harness.
 
 None of these is a substitute for assemblies, real authentication, or a document-driven adapter for
- the 6 engines that still refuse.
+ the 5 engines that still refuse.
 
 ---
 

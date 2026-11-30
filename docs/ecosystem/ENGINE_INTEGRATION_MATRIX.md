@@ -5,7 +5,7 @@
 > **Status correction (2026-11-29).** Rows below were previously marked `ADAPTED` without an
 > execution adapter. Status now reflects what has actually run: `BUILT-IN / TESTED`, `BENCHMARK
 > ADAPTER` (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
-> IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim) or `NO ADAPTER`. See
+> IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim, OpenFOAM) or `NO ADAPTER`. See
 > [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
@@ -22,7 +22,7 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **Open CASCADE (OCCT)**| Mechanical CAD | STEP AP242, IGES exchange, advanced fillets, curvature | C ABI / CLI worker | STEP, IGES, BREP | STEP, IGES, STL, glTF | Configurable | **BENCHMARK ADAPTER** |
 | **Gmsh** | Multiphysics Mesh | 2D/3D Delaunay, frontal tetrahedral mesh generation | Process-Isolated Subprocess | STEP, GEO, STL | MSH, VTK, INP | 4 Cores, 8 GB | **BENCHMARK ADAPTER** |
 | **CalculiX (`ccx`)** | Structural FEA | Non-linear static, dynamic contact, cyclic plasticity | Process-Isolated Subprocess | CalculiX `.inp` | FRD, DAT, VTK | 8 Cores, 16 GB | **BENCHMARK ADAPTER** |
-| **OpenFOAM** | Fluid Dynamics (CFD)| Incompressible/compressible Navier-Stokes, k-epsilon turbulence | Process-Isolated Subprocess | BlockMesh/SnappyHexMesh Case | OpenFOAM field data, VTK | Multi-core MPI | **NO ADAPTER** |
+| **OpenFOAM** | Fluid Dynamics (CFD)| Incompressible/compressible Navier-Stokes, k-epsilon turbulence | Process-Isolated Subprocess | BlockMesh/SnappyHexMesh Case | OpenFOAM field data, VTK | Multi-core MPI | **BENCHMARK ADAPTER** |
 | **SU2** | Aerodynamics | Transonic airfoil analysis, Euler/RANS, lift/drag polar | Process-Isolated Subprocess | `.su2` mesh, `.cfg` config | Surface CSV, Flow VTU | Multi-core | **NO ADAPTER** |
 | **IfcOpenShell** | Architecture & BIM | IFC2x3 / IFC4 OpenBIM parsing, geometric decomposition | Process-Isolated / C ABI | `.ifc`, `.ifcxml` | Wavefront OBJ, glTF, JSON | 4 GB RAM | **BENCHMARK ADAPTER** |
 | **OpenSees** | Civil & Structural | Non-linear frame analysis, seismic response spectra | Process-Isolated CLI | OpenSees Tcl / Python script | Displacement time-history | 2 Cores | **BENCHMARK ADAPTER** |

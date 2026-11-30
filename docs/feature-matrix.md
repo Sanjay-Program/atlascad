@@ -56,7 +56,8 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 | MODFLOW 6 groundwater flow | **Verified** | `/api/engines/benchmark` for `modflow` runs FloPy 3.12.0 with `mf6` 6.8.1 on a ten-cell confined aquifer: heads reproduce the linear profile to 1.4 × 10⁻¹⁴ m and the 111.11111111111144 m³/day boundary inflow matches Darcy's law (111.11111111111111 m³/day) |
 | SWMM stormwater routing | **Verified** | `/api/engines/benchmark` for `swmm` routes a 100 m × 0.5 m conduit on a 0.5 % grade through PySWMM 2.0.1 / SWMM 5.2.4: steady depth 0.21197301723800868 m (42.4 % of the diameter) against Manning's normal depth 0.211986104203291 m (6.2 × 10⁻³ %), flow 0.09999999999999978 m³/s against the 0.1 m³/s inflow |
 | JSBSim standard atmosphere | **Partial / verified** | `/api/engines/benchmark` for `jsbsim` samples its atmosphere model at seven altitudes through the Python bindings 1.3.3 and matches the 1976 ISA closed form to 0.47 % at worst (pressure and density, from a 5,000 ft table), 0.057 % in temperature; trim and integrated flight paths are not benchmarked |
-| OpenFOAM, SU2, EnergyPlus, other engines | **Refused** | 6 registry entries have no adapter; `/api/engines/*` returns 501 with "no solver was run". See `PR-008` |
+| OpenFOAM CFD (Couette flow) | **Verified** | `/api/engines/benchmark` for `openfoam` meshes and solves a planar Couette channel with `blockMesh` and `icoFoam` v2412: 1,600 cells at Re = 10, the mid-channel profile within 6.2 × 10⁻¹¹ m/s (6.2 × 10⁻⁷ % of the 10 mm/s wall speed) of the exact linear solution `u = U_wall y / h` |
+| SU2, EnergyPlus, other engines | **Refused** | 5 registry entries have no adapter; `/api/engines/*` returns 501 with "no solver was run". See `PR-008` |
 | Regulatory certification / sign-off | **Absent** | `/api/report` returns a `DRAFT_NOT_RELEASED` report with measured volume and unassessed mass; no sign-offs are created |
 
 ## Agents and automation

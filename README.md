@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.94%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Proprietary%20%2F%20Commercial-blue.svg)](LICENSE)
 [![Safety](https://img.shields.io/badge/Unsafe%20Code-FORBIDDEN-brightgreen.svg)](#security-and-safety)
-[![Tests Passing](https://img.shields.io/badge/Tests-929%20Passed%20(100%25)-success.svg)](#testing-and-verification)
+[![Tests Passing](https://img.shields.io/badge/Tests-932%20Passed%20(100%25)-success.svg)](#testing-and-verification)
 [![Assertions](https://img.shields.io/badge/Assertions-1%2C206%20Verified-success.svg)](#testing-and-verification)
 
 AtlasCAD is a modern, high-performance, local-first engineering workspace built in memory-safe Rust with WebGL 2.0 visualization. It unites parametric 3D B-Rep CAD, precision 2D drafting, multiphysics engineering simulation (FEA, thermal, modal, chemical reacting flows), 3-axis CNC CAM, an interactive 6-DOF aerodynamic flight physics simulator, a content-addressed multi-tier asset store, and real-time multi-user collaboration.
@@ -139,7 +139,7 @@ AtlasCAD is organized as an atomic Cargo workspace consisting of 40 modular Rust
 | `crates/cad-cli` | Headless CLI for geometric processing, format translation, and batch CAE/CAM container jobs. |
 | `crates/cad-io` | Validated binary STL and STEP AP214 interchange engine. |
 | `crates/atlas-asset-manager` | Multi-tier content-addressable asset registry, permissions, parametric schemas, and component forking. |
-| `crates/atlas-engine-manager` | 15 real engine adapters (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim) + 6 engine entries that refuse |
+| `crates/atlas-engine-manager` | 16 real engine adapters (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim, OpenFOAM) + 5 engine entries that refuse |
 | `crates/atlas-dependency-graph` | Engineering provenance graph with transitive staleness detection. |
 | `crates/atlas-simulation-core` | Advanced simulation solvers: modal vibration, steady-state thermal, and bolted fastener joints. |
 | `crates/atlas-audit` | Tamper-evident audit chain that supports local traceability checks against ISO 9001, AS9100 and 21 CFR Part 11 criteria; it issues no certification. |
@@ -237,7 +237,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 AtlasCAD enforces the highest standards of software verification and safety:
 
 - **`#![forbid(unsafe_code)]`**: Unsafe code is forbidden across all platform crates.
-- **Comprehensive Test Suite**: 929 workspace tests passing (116 suites), including 57 out of 57 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,576-assertion live demo.
+- **Comprehensive Test Suite**: 932 workspace tests passing (116 suites), including 57 out of 57 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,579-assertion live demo.
 - **Exhaustive Verification Script**: `python3 scripts/full-check.py` validates **1,206 assertions** across sketch profiles, Boolean operations, drafting, FEA simulation, CAM toolpaths, audit chains, asset store permissions, and collaboration locks.
 - **Zero Clippy Warnings**: Maintained under `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 

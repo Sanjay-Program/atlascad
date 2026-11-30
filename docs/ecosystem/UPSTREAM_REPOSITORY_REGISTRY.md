@@ -3,7 +3,7 @@
 ## Overview
 
 > **Status correction (2026-11-29).** `ADAPTED` here previously meant only "source identified".
-> Fifteen external projects now have execution adapters (benchmark scope); every other external
+> Sixteen external projects now have execution adapters (benchmark scope); every other external
 > row is `NO ADAPTER`. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This registry catalogs the primary upstream open-source projects evaluated and integrated into the AtlasCAD unified engineering ecosystem. Every project is audited for license compatibility, technical architecture, and integration boundaries.
@@ -39,7 +39,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **OpenFOAM** | `github.com/OpenFOAM/OpenFOAM-dev` / `openfoam.org` | `v11` | GPL-3.0 | C++ | Incompressible/compressible Navier-Stokes, turbulence, multiphase | Case generator + runner subprocess | **NO ADAPTER** |
+| **OpenFOAM** | `github.com/OpenFOAM/OpenFOAM-dev` / `openfoam.org` | `v11` | GPL-3.0 | C++ | Incompressible/compressible Navier-Stokes, turbulence, multiphase | Case generator + runner subprocess | **BENCHMARK ADAPTER** |
 | **SU2** | `github.com/su2code/SU2` | `v8.0.1` | LGPL-2.1 | C++ | Compressible external aerodynamics, aircraft lift/drag, transonic flow | Config generator + CLI worker | **NO ADAPTER** |
 | **Palabos** | `github.com/palabos/palabos` | `v2.3.0` | AGPL-3.0 | C++ | Lattice Boltzmann method (LBM) fluid dynamics | Isolated network service | **LICENSE_REVIEWED** |
 | **DualSPHysics** | `github.com/DualSPHysics/DualSPHysics` | `v5.2` | LGPL-3.0 | C++ / CUDA | Smoothed Particle Hydrodynamics (SPH) free-surface flow | GPU subprocess worker | **RESEARCHED** |
