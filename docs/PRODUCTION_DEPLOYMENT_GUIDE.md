@@ -58,13 +58,17 @@ docker compose up -d
 Access the workstation at: `http://localhost:7519`
 
 ### 3.2 Multi-Stage Dockerfile (`Dockerfile`)
-A self-contained production container build:
+A self-contained production container build. The builder tag must match `rust-toolchain.toml`: the
+workspace is edition 2024 with `rust-version = "1.90"`, so an older image cannot compile it.
 ```dockerfile
-FROM rust:1.80-slim-bookworm AS builder
+FROM rust:1.95.0-slim-bookworm AS builder
 WORKDIR /build
-RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates curl && rm -rf /var/lib/apt/lists/*
-COPY . .
-RUN cargo build --release -p cad-studio
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config ca-certificates && rm -rf /var/lib/apt/lists/*
+# Only the build inputs: the vendored truck crates are patched in from apps/solidcraft/vendor.
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+COPY apps/solidcraft/vendor ./apps/solidcraft/vendor
+RUN cargo build --release --locked -p cad-studio
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tini && rm -rf /var/lib/apt/lists/* \
@@ -82,6 +86,25 @@ HEALTHCHECK --interval=20s --timeout=4s --start-period=5s --retries=3 \
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["cad-studio", "--listen", "0.0.0.0:7519", "--file", "/data/workspace.atlas"]
 ```
+
+### 3.3 Verified deployment smoke (2026-11-30)
+`deploy/build-image.sh` followed by `deploy/smoke.sh` was run against this tree on the development
+host and passed every step. That is the deployed shape, not a source-level check:
+
+- the image was rebuilt from the current commit before the run;
+- compose brought the studio proxy and the token sidecar to `healthy`, and both the plain-HTTP and
+the TLS `api/health` endpoints answered `{"ok":true,"solvers_ready":140}`;
+- `/api/state` returned `401` without a token and served a **newly created** `smoke` document with
+  one feature and a 500 mm³ volume with one;
+- the token is a mounted file read by uid 10001 and does not appear in the container's
+  `Config.Env`, so `docker inspect` cannot leak it;
+- the proxy sent `Strict-Transport-Security` and `Cache-Control: no-store` over TLS;
+- headless Chrome loaded the page through the proxy, edited and saved the model and downloaded
+  STL, DXF and PDF, passing 35 assertions;
+- the stack was torn down at the end.
+
+Not covered by that run: multi-host orchestration, real DNS/certificate issuance and the
+Kubernetes manifests in section 5, none of which can be exercised on one workstation.
 
 ---
 
