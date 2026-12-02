@@ -9,7 +9,7 @@ they have been replaced with the measured state below.
 | Status | Meaning |
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
-| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh and OpenFOAM, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
+| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM and SU2, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
 those twelve. General job execution does not exist, so `/api/engines/run` refuses with `501`. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
@@ -24,7 +24,7 @@ those twelve. General job execution does not exist, so `/api/engines/run` refuse
 | `ngspice` | Electronics / SPICE | **BENCHMARK ADAPTER** (`atlas-engine-manager::ngspice`) | Refuses (`501`) | Real `ngspice` 41 RC step transient, 0.0101% vs `1 − exp(−t/RC)` |
 | `gmsh` | Meshing | **BENCHMARK ADAPTER + document meshing** (`atlas-engine-manager::gmsh`) | Refuses (`501`) | Real `gmsh` 4.15.2: cube benchmark 726 tetrahedra at 1000 mm³, and `/api/engines/mesh-document` meshes the active model (6,369 tetrahedra, 12,000 mm³ within 3e-14%); the same mesh is handed to CalculiX by `/api/engines/solve-document` |
 | `openfoam` | CFD | **BENCHMARK ADAPTER** (`atlas-engine-manager::openfoam`, through `blockMesh` + `icoFoam`) | Refuses (`501`) | Real OpenFOAM v2412 planar Couette flow, 1,600 cells, Re = 10: mid-channel profile within 6.2e-11 m/s (6.2e-7 % of the wall speed) of the exact linear solution |
-| `su2` | Aerodynamics | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
+| `su2` | Aerodynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::su2`, through `SU2_CFD`) | Refuses (`501`) | Real SU2 8.5.0 Mach 2 Euler flow over a 10° compression ramp, 21,600 triangles: ramp pressure ratio 1.704702 against the oblique-shock relation's 1.706579 (0.110 %) |
 | `ifcopenshell` | BIM | **BENCHMARK ADAPTER** (`atlas-engine-manager::ifcopenshell`) | Refuses (`501`) | Real IfcOpenShell 0.9.0.post1: IFC4 wall 2 × 3 × 0.2 m re-meshed to 1.2000000000000002 m³ against the analytic 1.2 m³ |
 | `opensees` | Civil / seismic | **BENCHMARK ADAPTER** (`atlas-engine-manager::opensees`) | Refuses (`501`) | Real OpenSeesPy 3.8.0.0 cantilever, tip 1.9047619047612312 mm vs `P L³/(3 E I)` 1.9047619047619047 mm |
 | `energyplus` | Building energy | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |

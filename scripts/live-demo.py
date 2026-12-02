@@ -513,13 +513,14 @@ def run_live_demo() -> None:
             "swmm": ("error_percent", 0.05),
             "jsbsim": ("error_percent", 1.0),
             "openfoam": ("error_percent", 1e-5),
+            "su2": ("error_percent", 1.0),
         }
         for engine_id, (error_key, tolerance) in library_engines.items():
             result = None
             refused = False
             try:
                 # OpenFOAM meshes and time-steps a transient case, so it needs minutes not seconds.
-                request_timeout = 300 if engine_id == "openfoam" else 15
+                request_timeout = 600 if engine_id in ("openfoam", "su2") else 15
                 result = http_request(port, "POST", "/api/engines/benchmark", body={"engine_id": engine_id}, timeout=request_timeout)
             except RuntimeError as err:
                 refused = "501" in str(err) and "no solver was run" in str(err)

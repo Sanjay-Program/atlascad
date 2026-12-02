@@ -63,6 +63,7 @@ impl EngineDiscovery {
             "gmsh" => crate::gmsh::discover_executable(),
             "ngspice" => crate::ngspice::discover_executable(),
             "openfoam" => crate::openfoam::available().map(|(executable, _version)| executable),
+            "su2" => crate::su2::available().map(|(executable, _version)| executable),
             _ => None,
         }
     }
@@ -209,11 +210,12 @@ mod tests {
     /// `not_installed`, so the discovery endpoint contradicted every benchmark that ran.
     #[test]
     fn discovery_agrees_with_every_binary_adapter() {
-        let probes: [(&str, bool); 4] = [
+        let probes: [(&str, bool); 5] = [
             ("calculix", crate::calculix::discover_executable().is_some()),
             ("gmsh", crate::gmsh::discover_executable().is_some()),
             ("ngspice", crate::ngspice::discover_executable().is_some()),
             ("openfoam", crate::openfoam::available().is_some()),
+            ("su2", crate::su2::available().is_some()),
         ];
         let reports = EngineDiscovery::discover_all();
         for (engine_id, available) in probes {

@@ -3,10 +3,10 @@
 //! Unified multi-engine orchestration, discovery, health testing, resource ceilings,
 //! and job dispatching across 24 specialist open-source engineering engines.
 //!
-//! Sixteen engines have real adapters that run an installed solver and parse its own output, in a
+//! Seventeen engines have real adapters that run an installed solver and parse its own output, in a
 //! separate process: CalculiX (and the document solve built on the Gmsh mesh), ngspice, Gmsh,
 //! pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS,
-//! SWMM, JSBSim, OpenFOAM. The rest are registered and refuse execution, which is what the HTTP
+//! SWMM, JSBSim, OpenFOAM, SU2. The rest are registered and refuse execution, which is what the HTTP
 //! layer reports.
 
 pub mod adapters;
@@ -33,6 +33,7 @@ mod process;
 pub mod python;
 pub mod rdkit;
 pub mod registry;
+pub mod su2;
 pub mod swmm;
 pub mod versioning;
 

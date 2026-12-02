@@ -314,13 +314,14 @@ impl EngineRegistry {
             id: EngineId::new("su2"),
             name: "SU2 Aerodynamics & Flow".to_string(),
             discipline: EngineDiscipline::Aerospace,
-            version: "8.0.1".to_string(),
+            version: "8.5.0".to_string(),
             license: "LGPL-2.1".to_string(),
             license_tier: LicenseTier::TierBWeakCopyleft,
             execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::Aerodynamics],
             available: true,
-            binary_path: Some("/usr/bin/SU2_CFD".to_string()),
+            // Found through ATLAS_SU2 or PATH; there is no fixed installation path.
+            binary_path: None,
             description: "Compressible aerodynamics, aircraft lift/drag calculation, and aerodynamic shape optimization.".to_string(),
         });
 

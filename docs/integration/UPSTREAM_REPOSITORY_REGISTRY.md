@@ -4,7 +4,7 @@
 
 
 > **Status correction (2026-11-29).** `ADAPTED` previously meant only "source identified".
-> Sixteen external projects now have execution adapters (benchmark scope); every other external
+> Seventeen external projects now have execution adapters (benchmark scope); every other external
 > row is `NO ADAPTER`. See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 | Engine ID | Canonical Upstream Repository | Pinned Release / Commit | Primary Language | License | Target Integration Path | Current Status |
@@ -18,7 +18,7 @@
 | **gmsh** | `https://gitlab.onelab.info/gmsh/gmsh` | `4.13.1` | C++ | GPL-2.0+ | Process-isolated CLI adapter | **BENCHMARK ADAPTER** |
 | **calculix** | `https://github.com/Dhondtguido/CalculiX` | `v2.21` | C / Fortran | GPL-2.0 | Process-isolated worker (`ccx`) | **BENCHMARK ADAPTER** |
 | **openfoam** | `https://github.com/OpenFOAM/OpenFOAM-dev` | `v11` | C++ | GPL-3.0 | Case generator + runner subprocess | **BENCHMARK ADAPTER** |
-| **su2** | `https://github.com/su2code/SU2` | `v8.0.1` | C++ | LGPL-2.1 | Config generator + CLI worker | **NO ADAPTER** |
+| **su2** | `https://github.com/su2code/SU2` | `v8.5.0` | C++ | LGPL-2.1 | Config generator + CLI worker | **BENCHMARK ADAPTER** |
 | **ifcopenshell**| `https://github.com/IfcOpenShell/IfcOpenShell`| `v0.7.0` | C++ / Python | LGPL-3.0 | CLI parser & serializer | **BENCHMARK ADAPTER** |
 | **energyplus** | `https://github.com/NREL/EnergyPlus` | `v24.1.0` | C++ | BSD-3-Clause | IDF model generator + CLI runner | **NO ADAPTER** |
 | **opensees** | `https://github.com/OpenSees/OpenSees` | `v3.6.0` | C++ / Tcl | BSD-like | Process-isolated CLI bridge | **BENCHMARK ADAPTER** |

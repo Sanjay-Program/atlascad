@@ -16413,6 +16413,22 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         }),
                     );
                 }
+                if engine_id.as_str() == "su2" && atlas_engine_manager::su2::available().is_some() {
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(300).clamp(30, 600),
+                    );
+                    return adapter_benchmark_response(
+                        "su2",
+                        atlas_engine_manager::su2::run_ramp_benchmark(timeout).map(|b| {
+                            (
+                                serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                b.elapsed_ms,
+                                b.accuracy_score,
+                                b.provenance_hash,
+                            )
+                        }),
+                    );
+                }
                 if engine_id.as_str() == "jsbsim"
                     && atlas_engine_manager::jsbsim::available().is_some()
                 {
@@ -19766,6 +19782,10 @@ fn real_adapter_health(engine_id: &str) -> Option<serde_json::Value> {
         "openfoam" => {
             let (executable, version) = atlas_engine_manager::openfoam::available()?;
             (executable, Some(version), "OpenFOAM icoFoam")
+        }
+        "su2" => {
+            let (executable, version) = atlas_engine_manager::su2::available()?;
+            (executable, Some(version), "SU2_CFD")
         }
         _ => return None,
     };

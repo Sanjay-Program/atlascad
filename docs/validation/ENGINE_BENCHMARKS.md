@@ -25,7 +25,7 @@ curl -s -X POST http://127.0.0.1:7781/api/engines/benchmark \
 
 The adapter writes the deck/netlist/script into a temporary directory, runs the real solver with a
 timeout, parses the solver's own output and compares it with the closed-form answer. CalculiX,
-ngspice, Gmsh and OpenFOAM are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
+ngspice, Gmsh, OpenFOAM and SU2 are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
 IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM and JSBSim are libraries, so their adapters run a fixed
 script in the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it prints. MODFLOW additionally needs the
 `mf6` executable, found from `ATLAS_MF6`, `MF6_EXE`, the interpreter's own `bin` directory or
@@ -33,7 +33,7 @@ script in the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it
 When the solver or module is absent the endpoint returns `501` with "no solver was run"; it never
 synthesises a score.
 
-## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS, SWMM, JSBSim and OpenFOAM rows: 2026-11-29)
+## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS, SWMM, JSBSim and OpenFOAM rows: 2026-11-29; SU2: 2026-12-02)
 
 | Engine | Version | Case | Measured | Closed-form reference | Deviation | Wall time | Provenance |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -55,6 +55,7 @@ synthesises a score.
 | MODFLOW 6 via FloPy | 3.12.0 (engine `mf6` 6.8.1) | Ten-cell single-layer confined aquifer, 100 m cells, 10 m thick, 100 m wide, K = 10 m/day, constant heads 100 m and 90 m at the two end cells | Heads 100.0 … 90.0 m matching the linear profile to 1.4 × 10⁻¹⁴ m; boundary inflow 111.11111111111144 m³/day | `h₀ + (hₙ − h₀) i/(n−1)` and Darcy `K b w Δh / L` = 111.11111111111111 m³/day | 1.4 × 10⁻¹³ % (heads), 2.9 × 10⁻¹³ % (flow) | 1,616 ms | `fnv1a64-f60ec06c748fea9a` |
 | EPA SWMM via PySWMM | 2.0.1 (engine 5.2.4) | One 100 m × 0.5 m circular conduit on a 0.5 % grade, n = 0.013, free outfall, constant 0.1 m³/s dry-weather inflow, dynamic-wave routing for six simulated hours | Steady depth 0.21197301723800868 m (42.4 % of the diameter) after 359 reporting steps, flow 0.09999999999999978 m³/s | Manning's normal depth for the same discharge, by bisecting the partly-full central angle: 0.211986104203291 m | 6.2 × 10⁻³ % (depth), 2.2 × 10⁻¹³ % (flow) | 121 ms | `fnv1a64-575f7d4cb48e4b0e` |
 | JSBSim (Python bindings) | 1.3.3 | Standard atmosphere sampled at 0, 5,000, 10,000, 15,000, 25,000, 36,089 and 45,000 ft through `atmosphere/T-R`, `P-psf`, `rho-slugs_ft3` and `a-fps` | Sea level 288.15 K, 101,325.54 Pa, 1.22501 kg/m³, 340.294 m/s; 45,000 ft 216.65 K, 14,816.5 Pa, 0.238246 kg/m³ | 1976 ISA: `T₀ − L h` and `p₀ (T/T₀)^(g/RL)` below 11 km, 216.65 K and `22 632.06 · exp(−g Δh/(R T))` above; density and sound speed from the ideal-gas law | 0.47 % (pressure and density), 0.057 % (temperature), 0.028 % (sound speed) | 141 ms | `fnv1a64-cc30642d2927221b` |
+| SU2 `SU2_CFD` | 8.5.0 | Mach 2 Euler flow over a 10° compression ramp in a 1.2 m duct, 11,041 nodes / 21,600 triangles, 4,000 Roe iterations at CFL 10, `REF_DIMENSIONALIZATION= DIMENSIONAL` | Ramp-face pressure 172,728.88 Pa, `p₂/p₁` = 1.704702, uniform over the sampled stretch | Oblique shock: θ–β–M gives β = 39.3139° and the normal-shock jump `1 + 2γ/(γ+1)(M sin β)² − 1)` gives `p₂/p₁` = 1.706579 | 0.110 % | 145,000–167,000 ms | `fnv1a64-e97f4dcc22daa653` |
 | OpenFOAM `icoFoam` | v2412 | Planar Couette flow: 100 mm × 10 mm channel, 40 × 40 × 1 cells, cyclic inlet/outlet, top wall moving at 10 mm/s, bottom at rest, ν = 1e-5 m²/s (Re = 10), 2,000 steps of 0.01 s | Mid-channel profile after 20 s in 1,600 cells; worst departure from the exact profile 6.2 × 10⁻¹¹ m/s | Fully developed Couette flow is exactly `u(y) = U_wall · y / h`, independent of the viscosity | 6.2 × 10⁻⁷ % of the wall speed | 33,614 ms | `fnv1a64-e44fce9f506deb60` |
 
 Notes:
@@ -102,8 +103,7 @@ trust when this page and it disagree.
 
 ## Not measured
 
-No benchmark exists for SU2, EnergyPlus, KiCad, DWSIM or OpenVSP: those 5
-registry entries have no execution adapter under `/api/engines/*`, so the endpoint refuses with
-`501`. Memory ceilings and hardware-GPU frame times
+No benchmark exists for EnergyPlus, KiCad, DWSIM or OpenVSP: those 4 registry entries have no
+execution adapter under `/api/engines/*`, so the endpoint refuses with `501`. Memory ceilings and hardware-GPU frame times
 are also unmeasured; the headless frame-time figure on SwiftShader is recorded in PR-009 of the
 remediation backlog instead.
