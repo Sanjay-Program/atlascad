@@ -54,8 +54,8 @@ synthesises a score.
 | OpenDSS via OpenDSSDirect | 0.9.4 | Three-phase 12.47 kV feeder, 1 km of 0.1 + j0.1 Ω line, 1 MW at unity power factor, source at a 1 GVA short-circuit level | Load bus 0.999356359442962 pu in 3 iterations, losses 0.6439117296954501 kW | Positive root of `|V_s|² = v² + 2(R P + X Q) + (R²+X²)|S|²/v²`: 0.9993562956388551 pu; `3 I² R` = 0.643911805562509 kW | 6.4 × 10⁻⁶ % (voltage), 1.2 × 10⁻⁵ % (losses) | 484 ms | `fnv1a64-565981e6e948296b` |
 | MODFLOW 6 via FloPy | 3.12.0 (engine `mf6` 6.8.1) | Ten-cell single-layer confined aquifer, 100 m cells, 10 m thick, 100 m wide, K = 10 m/day, constant heads 100 m and 90 m at the two end cells | Heads 100.0 … 90.0 m matching the linear profile to 1.4 × 10⁻¹⁴ m; boundary inflow 111.11111111111144 m³/day | `h₀ + (hₙ − h₀) i/(n−1)` and Darcy `K b w Δh / L` = 111.11111111111111 m³/day | 1.4 × 10⁻¹³ % (heads), 2.9 × 10⁻¹³ % (flow) | 1,616 ms | `fnv1a64-f60ec06c748fea9a` |
 | EPA SWMM via PySWMM | 2.0.1 (engine 5.2.4) | One 100 m × 0.5 m circular conduit on a 0.5 % grade, n = 0.013, free outfall, constant 0.1 m³/s dry-weather inflow, dynamic-wave routing for six simulated hours | Steady depth 0.21197301723800868 m (42.4 % of the diameter) after 359 reporting steps, flow 0.09999999999999978 m³/s | Manning's normal depth for the same discharge, by bisecting the partly-full central angle: 0.211986104203291 m | 6.2 × 10⁻³ % (depth), 2.2 × 10⁻¹³ % (flow) | 121 ms | `fnv1a64-575f7d4cb48e4b0e` |
-| JSBSim (Python bindings) | 1.3.3 | Standard atmosphere sampled at 0, 5,000, 10,000, 15,000, 25,000, 36,089 and 45,000 ft through `atmosphere/T-R`, `P-psf`, `rho-slugs_ft3` and `a-fps` | Sea level 288.15 K, 101,325.54 Pa, 1.22501 kg/m³, 340.294 m/s; 45,000 ft 216.65 K, 14,816.5 Pa, 0.238246 kg/m³ | 1976 ISA: `T₀ − L h` and `p₀ (T/T₀)^(g/RL)` below 11 km, 216.65 K and `22 632.06 · exp(−g Δh/(R T))` above; density and sound speed from the ideal-gas law | 0.47 % (pressure and density), 0.057 % (temperature), 0.028 % (sound speed) | 141 ms | `fnv1a64-c2eb96caf69d9e1a` |
-| OpenFOAM `icoFoam` | v2412 | Planar Couette flow: 100 mm × 10 mm channel, 40 × 40 × 1 cells, cyclic inlet/outlet, top wall moving at 10 mm/s, bottom at rest, ν = 1e-5 m²/s (Re = 10), 2,000 steps of 0.01 s | Mid-channel profile after 20 s in 1,600 cells; worst departure from the exact profile 6.2 × 10⁻¹¹ m/s | Fully developed Couette flow is exactly `u(y) = U_wall · y / h`, independent of the viscosity | 6.2 × 10⁻⁷ % of the wall speed | 33,614 ms | `fnv1a64-68fab13c777ee3e5` |
+| JSBSim (Python bindings) | 1.3.3 | Standard atmosphere sampled at 0, 5,000, 10,000, 15,000, 25,000, 36,089 and 45,000 ft through `atmosphere/T-R`, `P-psf`, `rho-slugs_ft3` and `a-fps` | Sea level 288.15 K, 101,325.54 Pa, 1.22501 kg/m³, 340.294 m/s; 45,000 ft 216.65 K, 14,816.5 Pa, 0.238246 kg/m³ | 1976 ISA: `T₀ − L h` and `p₀ (T/T₀)^(g/RL)` below 11 km, 216.65 K and `22 632.06 · exp(−g Δh/(R T))` above; density and sound speed from the ideal-gas law | 0.47 % (pressure and density), 0.057 % (temperature), 0.028 % (sound speed) | 141 ms | `fnv1a64-cc30642d2927221b` |
+| OpenFOAM `icoFoam` | v2412 | Planar Couette flow: 100 mm × 10 mm channel, 40 × 40 × 1 cells, cyclic inlet/outlet, top wall moving at 10 mm/s, bottom at rest, ν = 1e-5 m²/s (Re = 10), 2,000 steps of 0.01 s | Mid-channel profile after 20 s in 1,600 cells; worst departure from the exact profile 6.2 × 10⁻¹¹ m/s | Fully developed Couette flow is exactly `u(y) = U_wall · y / h`, independent of the viscosity | 6.2 × 10⁻⁷ % of the wall speed | 33,614 ms | `fnv1a64-e44fce9f506deb60` |
 
 Notes:
 
@@ -86,8 +86,19 @@ Notes:
   path is claimed. The 0.47 % in the stratosphere is the 5,000 ft atmosphere table being
   interpolated instead of the exponential evaluated, not solver error.
 - Wall times are single runs on a shared 8-core host and are indicative only.
+- A provenance digest covers the adapter's own inputs and the parsed result. The JSBSim and
+  OpenFOAM digests deliberately exclude the solver's verbose output, which carries scratch
+  directory names and wall-clock times and would change on every run; both were re-run twice and
+  produced the same digest each time.
 - `provenance_hash` is FNV-1a over the deck/netlist plus the solver's output file. It is a content
   digest for reproducing a run, not a signature or a certification.
+
+## Generated status
+
+[`ENGINE_STATUS.md`](ENGINE_STATUS.md) is produced by `scripts/engine-status.py` against a running
+server: it calls `/api/engines/health` and `/api/engines/benchmark` for all 24 registered engines
+and records what came back, including refusals. It is a snapshot of one host, and it is the table to
+trust when this page and it disagree.
 
 ## Not measured
 
