@@ -98,7 +98,7 @@ pub fn run_atmosphere_benchmark(timeout: Duration) -> Result<JsbsimBenchmark, St
         "jsbsim is not importable: set ATLAS_PYTHON to an interpreter with the JSBSim bindings",
     )?;
     let started = Instant::now();
-    let (result, stdout) = python::run_json(benchmark_script(), timeout)?;
+    let (result, _stdout) = python::run_json(benchmark_script(), timeout)?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
     let temperatures_k = numbers(&result, "temperatures_k")?;
@@ -165,7 +165,14 @@ pub fn run_atmosphere_benchmark(timeout: Duration) -> Result<JsbsimBenchmark, St
         error_percent,
         accuracy_score: (1.0 - error_percent / 100.0).clamp(0.0, 1.0),
         elapsed_ms: elapsed_ms.max(1),
-        provenance_hash: provenance(&[benchmark_script().as_bytes(), stdout.as_bytes()]),
+        // Digest the parsed result rather than the raw stdout: JSBSim prints its banner and the
+        // scratch directory on every run, so stdout alone is not reproducible.
+        provenance_hash: provenance(&[
+            benchmark_script().as_bytes(),
+            serde_json::to_string(&result)
+                .unwrap_or_default()
+                .as_bytes(),
+        ]),
     })
 }
 

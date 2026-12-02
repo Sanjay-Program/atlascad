@@ -52,6 +52,21 @@ impl EngineDiscovery {
         None
     }
 
+    /// Executable reported by a binary adapter's own discovery.
+    ///
+    /// The adapters honour their `ATLAS_*` overrides, so a binary installed somewhere other than
+    /// `/usr/bin` runs benchmarks while a PATH-only search here called it missing. Discovery has to
+    /// ask the same question the adapter asks.
+    fn binary_adapter(engine_id: &str) -> Option<PathBuf> {
+        match engine_id {
+            "calculix" => crate::calculix::discover_executable(),
+            "gmsh" => crate::gmsh::discover_executable(),
+            "ngspice" => crate::ngspice::discover_executable(),
+            "openfoam" => crate::openfoam::available().map(|(executable, _version)| executable),
+            _ => None,
+        }
+    }
+
     /// Interpreter for a Python-library engine whose adapter can import its module.
     fn library_interpreter(engine_id: &str) -> Option<PathBuf> {
         let (python, _version) = match engine_id {
@@ -117,19 +132,15 @@ impl EngineDiscovery {
                 continue;
             }
 
-            // 3. OpenFOAM is a whole installation, not a single binary: the prefix that holds
-            // `bin/icoFoam` also supplies the `etc/` tree the binaries read at start-up.
-            if engine_id == "openfoam" {
-                let found = crate::openfoam::available();
+            // 3. Ask each binary adapter where its executable is. OpenFOAM is a whole
+            // installation rather than one binary, and the others accept an `ATLAS_*` override,
+            // so a PATH-only search would disagree with the adapters that can actually run.
+            if let Some(executable) = Self::binary_adapter(&engine_id) {
                 reports.push(EngineDiscoveryReport {
                     engine_id,
                     name,
-                    status: if found.is_some() {
-                        "installed".to_string()
-                    } else {
-                        "not_installed".to_string()
-                    },
-                    executable_path: found.map(|(exe, _version)| exe.display().to_string()),
+                    status: "installed".to_string(),
+                    executable_path: Some(executable.display().to_string()),
                     source_path: None,
                     guide,
                 });
@@ -192,6 +203,37 @@ impl EngineDiscovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Discovery must agree with the binary adapters too. `ccx`, `gmsh` and `ngspice` were found
+    /// by their adapters through `ATLAS_*` while discovery, which only walked `PATH`, reported them
+    /// `not_installed`, so the discovery endpoint contradicted every benchmark that ran.
+    #[test]
+    fn discovery_agrees_with_every_binary_adapter() {
+        let probes: [(&str, bool); 4] = [
+            ("calculix", crate::calculix::discover_executable().is_some()),
+            ("gmsh", crate::gmsh::discover_executable().is_some()),
+            ("ngspice", crate::ngspice::discover_executable().is_some()),
+            ("openfoam", crate::openfoam::available().is_some()),
+        ];
+        let reports = EngineDiscovery::discover_all();
+        for (engine_id, available) in probes {
+            let matches: Vec<&EngineDiscoveryReport> = reports
+                .iter()
+                .filter(|report| report.engine_id == engine_id)
+                .collect();
+            assert_eq!(matches.len(), 1, "{engine_id} needs one report");
+            let report = matches[0];
+            assert_eq!(
+                report.status == "installed",
+                available,
+                "{engine_id}: the adapter reports {available}, discovery says {}",
+                report.status
+            );
+            if available {
+                assert!(report.executable_path.is_some(), "{engine_id}");
+            }
+        }
+    }
 
     /// Discovery must agree with the adapters. Four library engines were runnable while discovery
     /// still reported them missing, because only the first three were wired into

@@ -185,17 +185,13 @@ pub fn run_couette_benchmark(timeout: Duration) -> Result<OpenFoamBenchmark, Str
         .fold(0.0_f64, f64::max);
     let error_percent = max_deviation_m_s / WALL_VELOCITY_M_S * 100.0;
 
-    let log = format!(
-        "{}\n{}",
-        fs::read_to_string(workspace.join("log.blockMesh")).unwrap_or_default(),
-        fs::read_to_string(workspace.join("log.icoFoam")).unwrap_or_default()
-    );
+    // The solver logs carry wall-clock timings, so the digest covers the case dictionaries and the
+    // velocity field it produced, which are reproducible, and not the logs.
     let mut digests: Vec<&[u8]> = case_files()
         .iter()
         .map(|(_, text)| text.as_bytes())
         .collect();
     digests.push(field.as_bytes());
-    digests.push(log.as_bytes());
 
     let benchmark = OpenFoamBenchmark {
         solver_version: version,
