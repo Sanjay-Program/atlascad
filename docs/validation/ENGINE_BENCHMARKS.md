@@ -25,7 +25,7 @@ curl -s -X POST http://127.0.0.1:7781/api/engines/benchmark \
 
 The adapter writes the deck/netlist/script into a temporary directory, runs the real solver with a
 timeout, parses the solver's own output and compares it with the closed-form answer. CalculiX,
-ngspice, Gmsh, OpenFOAM and SU2 are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
+ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
 IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM and JSBSim are libraries, so their adapters run a fixed
 script in the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it prints. MODFLOW additionally needs the
 `mf6` executable, found from `ATLAS_MF6`, `MF6_EXE`, the interpreter's own `bin` directory or
@@ -33,7 +33,7 @@ script in the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it
 When the solver or module is absent the endpoint returns `501` with "no solver was run"; it never
 synthesises a score.
 
-## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS, SWMM, JSBSim and OpenFOAM rows: 2026-11-29; SU2: 2026-12-02)
+## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS, SWMM, JSBSim and OpenFOAM rows: 2026-11-29; SU2: 2026-12-02; EnergyPlus, OpenVSP and KiCad: 2026-12-04)
 
 | Engine | Version | Case | Measured | Closed-form reference | Deviation | Wall time | Provenance |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -56,10 +56,27 @@ synthesises a score.
 | EPA SWMM via PySWMM | 2.0.1 (engine 5.2.4) | One 100 m × 0.5 m circular conduit on a 0.5 % grade, n = 0.013, free outfall, constant 0.1 m³/s dry-weather inflow, dynamic-wave routing for six simulated hours | Steady depth 0.21197301723800868 m (42.4 % of the diameter) after 359 reporting steps, flow 0.09999999999999978 m³/s | Manning's normal depth for the same discharge, by bisecting the partly-full central angle: 0.211986104203291 m | 6.2 × 10⁻³ % (depth), 2.2 × 10⁻¹³ % (flow) | 121 ms | `fnv1a64-575f7d4cb48e4b0e` |
 | JSBSim (Python bindings) | 1.3.3 | Standard atmosphere sampled at 0, 5,000, 10,000, 15,000, 25,000, 36,089 and 45,000 ft through `atmosphere/T-R`, `P-psf`, `rho-slugs_ft3` and `a-fps` | Sea level 288.15 K, 101,325.54 Pa, 1.22501 kg/m³, 340.294 m/s; 45,000 ft 216.65 K, 14,816.5 Pa, 0.238246 kg/m³ | 1976 ISA: `T₀ − L h` and `p₀ (T/T₀)^(g/RL)` below 11 km, 216.65 K and `22 632.06 · exp(−g Δh/(R T))` above; density and sound speed from the ideal-gas law | 0.47 % (pressure and density), 0.057 % (temperature), 0.028 % (sound speed) | 141 ms | `fnv1a64-cc30642d2927221b` |
 | SU2 `SU2_CFD` | 8.5.0 | Mach 2 Euler flow over a 10° compression ramp in a 1.2 m duct, 11,041 nodes / 21,600 triangles, 4,000 Roe iterations at CFL 10, `REF_DIMENSIONALIZATION= DIMENSIONAL` | Ramp-face pressure 172,728.88 Pa, `p₂/p₁` = 1.704702, uniform over the sampled stretch | Oblique shock: θ–β–M gives β = 39.3139° and the normal-shock jump `1 + 2γ/(γ+1)(M sin β)² − 1)` gives `p₂/p₁` = 1.706579 | 0.110 % | 145,000–167,000 ms | `fnv1a64-e97f4dcc22daa653` |
+| EnergyPlus `energyplus` | 26.2.0-4bd7a1f26f | Five-metre-cube-adjacent box, 5 × 5 × 3 m, one 50 mm layer at 0.05 W/(m·K), fixed inside film 3 W/(m²·K) and outside film 25 W/(m²·K) at a constant 35 °C, 500 W internal gain, hold 24 °C, four timesteps per hour for 24 h | Last-hour ideal-loads cooling rate 1,381.067961 W, zone air 24.0 °C | Air balance `G + A·U·(T_out − T_set)` with `U = 1/(1/h_in + R + 1/h_out)` = 0.728155 W/(m²·K) over 110 m²: 1,381.067961 W | 2.6 × 10⁻¹³ % | 221–322 ms | `fnv1a64-bda2ac155e46901a` |
+| OpenVSP `vspscript` | 3.57.1 | Sphere of radius 1 m built as an ellipsoid with three equal bounding-box lengths, tessellated 128 × 128, computed-component geometry read back from the results CSV | Wetted area 12.565032 m², volume 4.187657 m³ | `4πr²` = 12.566371 m² and `4/3πr³` = 4.188790 m³ | 0.011 % (area), 0.027 % (volume) | 321–423 ms | `fnv1a64-96a2987052e5f540` |
+| KiCad `kicad-cli pcb drc` | 10.0.8 | Two boards, three track pairs on separate nets each, 0.25 mm wide: gaps 0.10/0.15/0.05 mm on the first, 0.75/2.00/0.30 mm on the second, default 0.20 mm clearance | 3 clearance violations on the first board, 0 on the second | One violation per gap below the 0.20 mm rule: 3 and 0 by construction | 0.0 % (count error) | 1,773–2,075 ms | `fnv1a64-4f964d1a34b73103` |
 | OpenFOAM `icoFoam` | v2412 | Planar Couette flow: 100 mm × 10 mm channel, 40 × 40 × 1 cells, cyclic inlet/outlet, top wall moving at 10 mm/s, bottom at rest, ν = 1e-5 m²/s (Re = 10), 2,000 steps of 0.01 s | Mid-channel profile after 20 s in 1,600 cells; worst departure from the exact profile 6.2 × 10⁻¹¹ m/s | Fully developed Couette flow is exactly `u(y) = U_wall · y / h`, independent of the viscosity | 6.2 × 10⁻⁷ % of the wall speed | 33,614 ms | `fnv1a64-e44fce9f506deb60` |
 
 Notes:
 
+- The EnergyPlus case fixes both film coefficients as inputs and uses one construction on all six
+  faces, so the steady-state answer follows from the layer resistance rather than from EnergyPlus's
+  convection correlations; the last hour of a 24 h constant design day is sampled, where the
+  1.1 MJ/K envelope has settled. The solver is driven through an epJSON case because the IDD's
+  positional field order changed between releases.
+- The OpenVSP case measures a tessellated sphere, so its residual is tessellation, not physics: at
+  128 × 128 the computed surface is inside the analytic sphere and the area and volume approach
+  `4πr²` and `4/3πr³` from below. The vendor `.deb` is built for Ubuntu 24.04 and is linked against
+  `libcminpack.so.1`, which Fedora does not ship; `ATLAS_OPENVSP_LIBS` points at a directory holding
+  it.
+- The KiCad case is a count, not a physical field: the expected numbers come from the gaps written
+  into the boards and the clearance rule, so the check covers the board parser, the rule engine and
+  the JSON report. `unconnected_items` are reported by the DRC but not counted, because the tracks
+  intentionally end in mid-air.
 - The CalculiX case is a patch test: a uniform axial stress state is captured exactly, so the
   deviation measures the process, units and parser rather than mesh convergence. The deck is small
   on purpose; it is not a structural certification case.

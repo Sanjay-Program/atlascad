@@ -156,13 +156,15 @@ impl InstallationGuide {
             Self {
                 engine_id: "energyplus".to_string(),
                 name: "EnergyPlus Building Energy Engine".to_string(),
-                canonical_git: "https://github.com/NREL/EnergyPlus".to_string(),
-                pinned_tag: "v24.1.0".to_string(),
-                package_ubuntu_debian: Some("sudo apt install energyplus".to_string()),
-                package_fedora_rhel: Some("sudo dnf install energyplus".to_string()),
+                canonical_git: "https://github.com/NatLabRockies/EnergyPlus".to_string(),
+                pinned_tag: "v26.2.0".to_string(),
+                // EnergyPlus is not on conda-forge or PyPI, and no distribution packages it, so
+                // the upstream release tarball is the only supported Linux source.
+                package_ubuntu_debian: Some("curl -fsSL -o ep.tar.gz https://github.com/NatLabRockies/EnergyPlus/releases/download/v26.2.0/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz && tar xzf ep.tar.gz && export ATLAS_ENERGYPLUS=$PWD/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64".to_string()),
+                package_fedora_rhel: Some("sudo dnf install libgfortran libstdc++ && curl -fsSL -o ep.tar.gz https://github.com/NatLabRockies/EnergyPlus/releases/download/v26.2.0/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz && tar xzf ep.tar.gz && export ATLAS_ENERGYPLUS=$PWD/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64".to_string()),
                 package_arch_aur: Some("yay -S energyplus".to_string()),
                 package_macos_brew: Some("brew install energyplus".to_string()),
-                docker_image: Some("nrel/energyplus:24.1.0".to_string()),
+                docker_image: Some("nrel/energyplus:26.2.0".to_string()),
             },
             Self {
                 engine_id: "opensees".to_string(),
@@ -190,9 +192,10 @@ impl InstallationGuide {
                 engine_id: "kicad".to_string(),
                 name: "KiCad PCB Engine".to_string(),
                 canonical_git: "https://gitlab.com/kicad/code/kicad".to_string(),
-                pinned_tag: "8.0.2".to_string(),
-                package_ubuntu_debian: Some("sudo apt install kicad kicad-packages3d".to_string()),
-                package_fedora_rhel: Some("sudo dnf install kicad".to_string()),
+                // Upstream publishes no Linux tarball; the Flatpak ships kicad-cli and needs no root.
+                pinned_tag: "10.0.8".to_string(),
+                package_ubuntu_debian: Some("flatpak install --user --no-related flathub org.kicad.KiCad".to_string()),
+                package_fedora_rhel: Some("flatpak install --user --no-related flathub org.kicad.KiCad".to_string()),
                 package_arch_aur: Some("sudo pacman -S kicad".to_string()),
                 package_macos_brew: Some("brew install --cask kicad".to_string()),
                 docker_image: Some("kicad/kicad:8.0.2".to_string()),
@@ -260,12 +263,14 @@ impl InstallationGuide {
                 engine_id: "openvsp".to_string(),
                 name: "OpenVSP Parametric Aircraft Vehicle Geometry".to_string(),
                 canonical_git: "https://github.com/OpenVSP/OpenVSP".to_string(),
-                pinned_tag: "OpenVSP-3.38.0".to_string(),
-                package_ubuntu_debian: Some("sudo apt install openvsp".to_string()),
-                package_fedora_rhel: Some("sudo dnf install openvsp".to_string()),
+                pinned_tag: "OpenVSP-3.57.1".to_string(),
+                // Upstream ships a .deb built for Ubuntu 24.04; unpacking it elsewhere works when
+                // `libcminpack.so.1` is available under ATLAS_OPENVSP/deps/lib64.
+                package_ubuntu_debian: Some("curl -fsSL -o vsp.deb https://openvsp.org/zips/current/linux/OpenVSP-3.57.1-Ubuntu-24.04_amd64.deb && ar x vsp.deb && tar xf data.tar.gz && export ATLAS_OPENVSP=$PWD/opt/OpenVSP".to_string()),
+                package_fedora_rhel: Some("curl -fsSL -o vsp.deb https://openvsp.org/zips/current/linux/OpenVSP-3.57.1-Ubuntu-24.04_amd64.deb && ar x vsp.deb && tar xf data.tar.gz && export ATLAS_OPENVSP=$PWD/opt/OpenVSP".to_string()),
                 package_arch_aur: Some("yay -S openvsp".to_string()),
                 package_macos_brew: Some("brew install openvsp".to_string()),
-                docker_image: Some("ghcr.io/atlascad/openvsp:3.38".to_string()),
+                docker_image: Some("ghcr.io/atlascad/openvsp:3.57.1".to_string()),
             },
             Self {
                 engine_id: "jsbsim".to_string(),

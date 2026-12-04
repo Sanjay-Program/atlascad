@@ -64,6 +64,9 @@ impl EngineDiscovery {
             "ngspice" => crate::ngspice::discover_executable(),
             "openfoam" => crate::openfoam::available().map(|(executable, _version)| executable),
             "su2" => crate::su2::available().map(|(executable, _version)| executable),
+            "energyplus" => crate::energyplus::available().map(|(executable, _version)| executable),
+            "openvsp" => crate::openvsp::available().map(|(executable, _version)| executable),
+            "kicad" => crate::kicad::available().map(|(executable, _version)| executable),
             _ => None,
         }
     }
@@ -210,12 +213,15 @@ mod tests {
     /// `not_installed`, so the discovery endpoint contradicted every benchmark that ran.
     #[test]
     fn discovery_agrees_with_every_binary_adapter() {
-        let probes: [(&str, bool); 5] = [
+        let probes: [(&str, bool); 8] = [
             ("calculix", crate::calculix::discover_executable().is_some()),
             ("gmsh", crate::gmsh::discover_executable().is_some()),
             ("ngspice", crate::ngspice::discover_executable().is_some()),
             ("openfoam", crate::openfoam::available().is_some()),
             ("su2", crate::su2::available().is_some()),
+            ("energyplus", crate::energyplus::available().is_some()),
+            ("openvsp", crate::openvsp::available().is_some()),
+            ("kicad", crate::kicad::available().is_some()),
         ];
         let reports = EngineDiscovery::discover_all();
         for (engine_id, available) in probes {

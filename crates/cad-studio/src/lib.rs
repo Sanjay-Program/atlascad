@@ -16429,6 +16429,62 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         }),
                     );
                 }
+                if engine_id.as_str() == "energyplus"
+                    && atlas_engine_manager::energyplus::available().is_some()
+                {
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(180).clamp(30, 600),
+                    );
+                    return adapter_benchmark_response(
+                        "energyplus",
+                        atlas_engine_manager::energyplus::run_steady_load_benchmark(timeout).map(
+                            |b| {
+                                (
+                                    serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                    b.elapsed_ms,
+                                    b.accuracy_score,
+                                    b.provenance_hash,
+                                )
+                            },
+                        ),
+                    );
+                }
+                if engine_id.as_str() == "openvsp"
+                    && atlas_engine_manager::openvsp::available().is_some()
+                {
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(120).clamp(10, 300),
+                    );
+                    return adapter_benchmark_response(
+                        "openvsp",
+                        atlas_engine_manager::openvsp::run_sphere_benchmark(timeout).map(|b| {
+                            (
+                                serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                b.elapsed_ms,
+                                b.accuracy_score,
+                                b.provenance_hash,
+                            )
+                        }),
+                    );
+                }
+                if engine_id.as_str() == "kicad"
+                    && atlas_engine_manager::kicad::available().is_some()
+                {
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(180).clamp(30, 600),
+                    );
+                    return adapter_benchmark_response(
+                        "kicad",
+                        atlas_engine_manager::kicad::run_drc_benchmark(timeout).map(|b| {
+                            (
+                                serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                b.elapsed_ms,
+                                b.accuracy_score,
+                                b.provenance_hash,
+                            )
+                        }),
+                    );
+                }
                 if engine_id.as_str() == "jsbsim"
                     && atlas_engine_manager::jsbsim::available().is_some()
                 {
@@ -19786,6 +19842,18 @@ fn real_adapter_health(engine_id: &str) -> Option<serde_json::Value> {
         "su2" => {
             let (executable, version) = atlas_engine_manager::su2::available()?;
             (executable, Some(version), "SU2_CFD")
+        }
+        "energyplus" => {
+            let (executable, version) = atlas_engine_manager::energyplus::available()?;
+            (executable, Some(version), "EnergyPlus")
+        }
+        "openvsp" => {
+            let (executable, version) = atlas_engine_manager::openvsp::available()?;
+            (executable, Some(version), "vspscript")
+        }
+        "kicad" => {
+            let (executable, version) = atlas_engine_manager::kicad::available()?;
+            (executable, Some(version), "kicad-cli")
         }
         _ => return None,
     };

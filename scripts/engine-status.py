@@ -24,7 +24,15 @@ import urllib.error
 import urllib.request
 
 # Engines whose benchmark legitimately runs for tens of seconds get a longer client timeout.
-SLOW_ENGINES = {"openfoam": 600, "su2": 600, "modflow": 300, "jsbsim": 240, "swmm": 240}
+SLOW_ENGINES = {
+    "openfoam": 600,
+    "su2": 600,
+    "energyplus": 240,
+    "kicad": 300,
+    "modflow": 300,
+    "jsbsim": 240,
+    "swmm": 240,
+}
 
 # The metric each adapter reports as its headline deviation, in percent.
 ERROR_KEYS = (

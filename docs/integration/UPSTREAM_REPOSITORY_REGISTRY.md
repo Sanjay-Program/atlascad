@@ -4,7 +4,7 @@
 
 
 > **Status correction (2026-11-29).** `ADAPTED` previously meant only "source identified".
-> Seventeen external projects now have execution adapters (benchmark scope); every other external
+> Twenty external projects now have execution adapters (benchmark scope); every other external
 > row is `NO ADAPTER`. See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 | Engine ID | Canonical Upstream Repository | Pinned Release / Commit | Primary Language | License | Target Integration Path | Current Status |

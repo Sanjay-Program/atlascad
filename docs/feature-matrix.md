@@ -58,7 +58,10 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 | JSBSim standard atmosphere | **Partial / verified** | `/api/engines/benchmark` for `jsbsim` samples its atmosphere model at seven altitudes through the Python bindings 1.3.3 and matches the 1976 ISA closed form to 0.47 % at worst (pressure and density, from a 5,000 ft table), 0.057 % in temperature; trim and integrated flight paths are not benchmarked |
 | OpenFOAM CFD (Couette flow) | **Verified** | `/api/engines/benchmark` for `openfoam` meshes and solves a planar Couette channel with `blockMesh` and `icoFoam` v2412: 1,600 cells at Re = 10, the mid-channel profile within 6.2 × 10⁻¹¹ m/s (6.2 × 10⁻⁷ % of the 10 mm/s wall speed) of the exact linear solution `u = U_wall y / h` |
 | SU2 compressible ramp | **Verified** | `/api/engines/benchmark` for `su2` meshes a 1.2 m duct with a 10° compression ramp and runs `SU2_CFD` 8.5.0 in SI units at Mach 2: 21,600 triangles, ramp pressure ratio 1.704702 against the exact oblique-shock value 1.706579 (0.110 %) |
-| EnergyPlus, KiCad, DWSIM, OpenVSP | **Refused** | 4 registry entries have no adapter; `/api/engines/*` returns 501 with "no solver was run". See `PR-008` |
+| EnergyPlus steady-state zone load | **Verified** | `/api/engines/benchmark` for `energyplus` runs a one-zone constant-temperature design day and compares the ideal-loads cooling rate with `G + ΣA·U·ΔT`: 1,381.068 W against 1,381.068 W (2.6 × 10⁻¹³ %) |
+| OpenVSP geometry | **Verified** | `/api/engines/benchmark` for `openvsp` builds a sphere in `vspscript`, tessellates it 128 × 128 and compares the computed wetted area and volume with 4πr² and 4/3πr³: 0.011 % and 0.027 % |
+| KiCad design rule check | **Verified** | `/api/engines/benchmark` for `kicad` runs `kicad-cli pcb drc` over two constructed boards; the three sub-rule gaps report exactly three clearance violations and the compliant board reports none |
+| DWSIM | **Refused** | The registry entry has no adapter; `/api/engines/*` returns 501 with "no solver was run". See `PR-008` |
 | Regulatory certification / sign-off | **Absent** | `/api/report` returns a `DRAFT_NOT_RELEASED` report with measured volume and unassessed mass; no sign-offs are created |
 
 ## Agents and automation

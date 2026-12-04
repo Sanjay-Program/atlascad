@@ -3,7 +3,7 @@
 ## Overview
 
 > **Status correction (2026-11-29).** `ADAPTED` here previously meant only "source identified".
-> Seventeen external projects now have execution adapters (benchmark scope); every other external
+> Twenty external projects now have execution adapters (benchmark scope); every other external
 > row is `NO ADAPTER`. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This registry catalogs the primary upstream open-source projects evaluated and integrated into the AtlasCAD unified engineering ecosystem. Every project is audited for license compatibility, technical architecture, and integration boundaries.

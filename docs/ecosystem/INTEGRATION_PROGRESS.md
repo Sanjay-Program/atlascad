@@ -9,7 +9,7 @@ they have been replaced with the measured state below.
 | Status | Meaning |
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
-| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM and SU2, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
+| **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
 those twelve. General job execution does not exist, so `/api/engines/run` refuses with `501`. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
@@ -27,14 +27,14 @@ those twelve. General job execution does not exist, so `/api/engines/run` refuse
 | `su2` | Aerodynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::su2`, through `SU2_CFD`) | Refuses (`501`) | Real SU2 8.5.0 Mach 2 Euler flow over a 10° compression ramp, 21,600 triangles: ramp pressure ratio 1.704702 against the oblique-shock relation's 1.706579 (0.110 %) |
 | `ifcopenshell` | BIM | **BENCHMARK ADAPTER** (`atlas-engine-manager::ifcopenshell`) | Refuses (`501`) | Real IfcOpenShell 0.9.0.post1: IFC4 wall 2 × 3 × 0.2 m re-meshed to 1.2000000000000002 m³ against the analytic 1.2 m³ |
 | `opensees` | Civil / seismic | **BENCHMARK ADAPTER** (`atlas-engine-manager::opensees`) | Refuses (`501`) | Real OpenSeesPy 3.8.0.0 cantilever, tip 1.9047619047612312 mm vs `P L³/(3 E I)` 1.9047619047619047 mm |
-| `energyplus` | Building energy | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
-| `kicad` | PCB | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
+| `energyplus` | Building energy | **BENCHMARK ADAPTER** (`atlas-engine-manager::energyplus`, through `energyplus`) | Refuses (`501`) | Real EnergyPlus 26.2.0 constant-temperature design day over a 110 m² box with fixed film coefficients: 1,381.068 W cooling against the closed-form `G + ΣA·U·ΔT` 1,381.068 W (2.6 × 10⁻¹³ %) |
+| `kicad` | PCB | **BENCHMARK ADAPTER** (`atlas-engine-manager::kicad`, through `kicad-cli pcb drc`) | Refuses (`501`) | Real KiCad 10.0.8 DRC on two constructed boards: three sub-rule gaps report exactly three clearance violations and the compliant board none (0.0 % count error) |
 | `pandapower` | Power systems | **BENCHMARK ADAPTER** (`atlas-engine-manager::pandapower`) | Refuses (`501`) | Real pandapower 3.2.1 two-bus power flow, 2.5e-14 % from the exact voltage root, 5 iterations |
 | `opendss` | Distribution | **BENCHMARK ADAPTER** (`atlas-engine-manager::opendss`, through OpenDSSDirect) | Refuses (`501`) | Real OpenDSSDirect 0.9.4 three-phase feeder: load bus 0.999356359442962 pu vs the quadratic root 0.9993562956388551 pu (6.4e-6 %), losses 0.6439117296954501 kW vs `3 I² R` 0.643911805562509 kW |
 | `cantera` | Chemical kinetics | **BENCHMARK ADAPTER** (`atlas-engine-manager::cantera`) | Refuses (`501`) | Real Cantera 3.2.0 thermochemistry: methane LHV 802.557 kJ/mol vs the standard 802.3 (0.032 %), flame temperature 2,224.6 K |
 | `dwsim` | Process flowsheet | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
 | `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER** (`atlas-engine-manager::rdkit`) | Refuses (`501`) | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses |
-| `openvsp` | Aerospace design | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
+| `openvsp` | Aerospace design | **BENCHMARK ADAPTER** (`atlas-engine-manager::openvsp`, through `vspscript`) | Refuses (`501`) | Real OpenVSP 3.57.1 sweep of a 128 × 128 tessellated sphere: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %) |
 | `jsbsim` | Flight dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::jsbsim`, through the Python bindings) | Refuses (`501`) | Real JSBSim 1.3.3 standard atmosphere at seven altitudes against the 1976 ISA closed form: 0.47 % worst (pressure and density), 0.057 % temperature; no trim result is claimed because its trim solver rejects the bundled models |
 | `mujoco` | Robotics dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::mujoco`) | Refuses (`501`) | Real MuJoCo 4.0.1 free fall: 5.094950949999747 m vs `z₀ − ½ g t²` 5.095 m (9.6e-4 %) |
 | `epanet` | Water hydraulics | **BENCHMARK ADAPTER** (`atlas-engine-manager::epanet`, through WNTR) | Refuses (`501`) | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %) |

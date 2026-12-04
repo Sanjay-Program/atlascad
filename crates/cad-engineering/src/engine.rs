@@ -364,13 +364,15 @@ impl EngineRegistry {
             id: EngineId::new("energyplus"),
             name: "EnergyPlus Building Energy Engine".to_string(),
             discipline: EngineDiscipline::Bim,
-            version: "24.1.0".to_string(),
+            version: "26.2.0".to_string(),
             license: "BSD-3-Clause".to_string(),
             license_tier: LicenseTier::TierAPermissive,
             execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::FeaThermal],
             available: true,
-            binary_path: Some("/usr/bin/energyplus".to_string()),
+            // Found through ATLAS_ENERGYPLUS or PATH; the release tarball unpacks wherever it is
+            // extracted, so there is no fixed installation path.
+            binary_path: None,
             description:
                 "Whole-building annual energy simulation, thermal comfort modeling, and HVAC loads."
                     .to_string(),
@@ -397,13 +399,15 @@ impl EngineRegistry {
             id: EngineId::new("kicad"),
             name: "KiCad PCB Engine".to_string(),
             discipline: EngineDiscipline::Electronics,
-            version: "8.0.2".to_string(),
+            version: "10.0.8".to_string(),
             license: "GPL-3.0+".to_string(),
             license_tier: LicenseTier::TierCStrongCopyleft,
             execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::PcbDrc],
             available: true,
-            binary_path: Some("/usr/bin/kicad-cli".to_string()),
+            // Found through ATLAS_KICAD, PATH, or the org.kicad.KiCad Flatpak, so there is no fixed
+            // installation path.
+            binary_path: None,
             description:
                 "Schematic parity validation, PCB design rule checks (DRC), and Gerber export."
                     .to_string(),
@@ -496,13 +500,15 @@ impl EngineRegistry {
             id: EngineId::new("openvsp"),
             name: "OpenVSP Parametric Aircraft Geometry".to_string(),
             discipline: EngineDiscipline::Aerospace,
-            version: "3.38.0".to_string(),
+            version: "3.57.1".to_string(),
             license: "NOSA 1.3".to_string(),
             license_tier: LicenseTier::TierESpecialized,
             execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::AircraftGeometry],
             available: true,
-            binary_path: Some("/usr/bin/vsp".to_string()),
+            // Found through ATLAS_OPENVSP or PATH; the vendor package unpacks wherever it is
+            // extracted, so there is no fixed installation path.
+            binary_path: None,
             description: "Parametric aircraft geometric modeling, fuselage/wing generation, and vortex lattice aerodynamic evaluation.".to_string(),
         });
 

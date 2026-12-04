@@ -3945,6 +3945,9 @@ fn library_engines_run_a_verified_benchmark_or_refuse() -> Result<(), Box<dyn st
         "jsbsim",
         "openfoam",
         "su2",
+        "energyplus",
+        "openvsp",
+        "kicad",
     ] {
         let (_dir, _path, handle) = fixture(&format!("engine_{engine_id}"), [20.0, 20.0, 10.0])?;
         let health = post(
@@ -4236,13 +4239,9 @@ fn engine_discovery_guides_and_benchmark_api() -> Result<(), Box<dyn std::error:
     assert_eq!(truck_rep["status"], "native");
 
     // 3. POST /api/engines/benchmark refuses rather than reporting an invented accuracy score.
-    // `openvsp` has no execution adapter at all, so this stays an environment-independent refusal
-    // now that OpenFOAM and SU2, the previous examples here, run real benchmarks.
-    let bench_resp = post(
-        addr,
-        "/api/engines/benchmark",
-        r#"{"engine_id": "openvsp"}"#,
-    )?;
+    // `dwsim` has no execution adapter yet, so this stays an environment-independent refusal now
+    // that OpenFOAM, SU2, EnergyPlus and OpenVSP, the previous examples here, run real benchmarks.
+    let bench_resp = post(addr, "/api/engines/benchmark", r#"{"engine_id": "dwsim"}"#)?;
     assert_eq!(bench_resp.status, 501);
     let bench_data = json(&bench_resp)?;
     assert_eq!(bench_data["error"]["kind"], "unavailable");
