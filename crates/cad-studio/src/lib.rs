@@ -16467,6 +16467,26 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         }),
                     );
                 }
+                if engine_id.as_str() == "dwsim"
+                    && atlas_engine_manager::dwsim::available().is_some()
+                {
+                    // The first run compiles the C# helper, so the floor is higher than a solver
+                    // that is already installed as a binary.
+                    let timeout = std::time::Duration::from_secs(
+                        body.timeout_seconds.unwrap_or(300).clamp(60, 600),
+                    );
+                    return adapter_benchmark_response(
+                        "dwsim",
+                        atlas_engine_manager::dwsim::run_flash_benchmark(timeout).map(|b| {
+                            (
+                                serde_json::to_value(&b).unwrap_or(serde_json::Value::Null),
+                                b.elapsed_ms,
+                                b.accuracy_score,
+                                b.provenance_hash,
+                            )
+                        }),
+                    );
+                }
                 if engine_id.as_str() == "kicad"
                     && atlas_engine_manager::kicad::available().is_some()
                 {
@@ -19854,6 +19874,10 @@ fn real_adapter_health(engine_id: &str) -> Option<serde_json::Value> {
         "kicad" => {
             let (executable, version) = atlas_engine_manager::kicad::available()?;
             (executable, Some(version), "kicad-cli")
+        }
+        "dwsim" => {
+            let (executable, version) = atlas_engine_manager::dwsim::available()?;
+            (executable, Some(version), "DWSIM Automation3")
         }
         _ => return None,
     };

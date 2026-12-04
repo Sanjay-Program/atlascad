@@ -67,6 +67,7 @@ impl EngineDiscovery {
             "energyplus" => crate::energyplus::available().map(|(executable, _version)| executable),
             "openvsp" => crate::openvsp::available().map(|(executable, _version)| executable),
             "kicad" => crate::kicad::available().map(|(executable, _version)| executable),
+            "dwsim" => crate::dwsim::available().map(|(executable, _version)| executable),
             _ => None,
         }
     }
@@ -158,6 +159,7 @@ impl EngineDiscovery {
                 "su2" => "SU2_CFD",
                 "ngspice" => "ngspice",
                 "kicad" => "kicad-cli",
+                "dwsim" => "dotnet",
                 "ifcopenshell" => "IfcConvert",
                 "energyplus" => "energyplus",
                 "opensees" => "OpenSees",
@@ -213,7 +215,7 @@ mod tests {
     /// `not_installed`, so the discovery endpoint contradicted every benchmark that ran.
     #[test]
     fn discovery_agrees_with_every_binary_adapter() {
-        let probes: [(&str, bool); 8] = [
+        let probes: [(&str, bool); 9] = [
             ("calculix", crate::calculix::discover_executable().is_some()),
             ("gmsh", crate::gmsh::discover_executable().is_some()),
             ("ngspice", crate::ngspice::discover_executable().is_some()),
@@ -222,6 +224,7 @@ mod tests {
             ("energyplus", crate::energyplus::available().is_some()),
             ("openvsp", crate::openvsp::available().is_some()),
             ("kicad", crate::kicad::available().is_some()),
+            ("dwsim", crate::dwsim::available().is_some()),
         ];
         let reports = EngineDiscovery::discover_all();
         for (engine_id, available) in probes {

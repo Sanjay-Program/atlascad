@@ -25,7 +25,8 @@ curl -s -X POST http://127.0.0.1:7781/api/engines/benchmark \
 
 The adapter writes the deck/netlist/script into a temporary directory, runs the real solver with a
 timeout, parses the solver's own output and compares it with the closed-form answer. CalculiX,
-ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad are run as processes; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
+ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad are run as processes, and DWSIM runs inside a separate
+.NET process; pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
 IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM and JSBSim are libraries, so their adapters run a fixed
 script in the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it prints. MODFLOW additionally needs the
 `mf6` executable, found from `ATLAS_MF6`, `MF6_EXE`, the interpreter's own `bin` directory or
@@ -33,7 +34,7 @@ script in the separate interpreter named by `ATLAS_PYTHON` and parse the JSON it
 When the solver or module is absent the endpoint returns `501` with "no solver was run"; it never
 synthesises a score.
 
-## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS, SWMM, JSBSim and OpenFOAM rows: 2026-11-29; SU2: 2026-12-02; EnergyPlus, OpenVSP and KiCad: 2026-12-04)
+## Measured 2026-11-27 (OCCT, MODFLOW, OpenDSS, SWMM, JSBSim and OpenFOAM rows: 2026-11-29; SU2: 2026-12-02; EnergyPlus, OpenVSP and KiCad: 2026-12-04; DWSIM: 2026-12-04)
 
 | Engine | Version | Case | Measured | Closed-form reference | Deviation | Wall time | Provenance |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -59,10 +60,21 @@ synthesises a score.
 | EnergyPlus `energyplus` | 26.2.0-4bd7a1f26f | Five-metre-cube-adjacent box, 5 × 5 × 3 m, one 50 mm layer at 0.05 W/(m·K), fixed inside film 3 W/(m²·K) and outside film 25 W/(m²·K) at a constant 35 °C, 500 W internal gain, hold 24 °C, four timesteps per hour for 24 h | Last-hour ideal-loads cooling rate 1,381.067961 W, zone air 24.0 °C | Air balance `G + A·U·(T_out − T_set)` with `U = 1/(1/h_in + R + 1/h_out)` = 0.728155 W/(m²·K) over 110 m²: 1,381.067961 W | 2.6 × 10⁻¹³ % | 221–322 ms | `fnv1a64-bda2ac155e46901a` |
 | OpenVSP `vspscript` | 3.57.1 | Sphere of radius 1 m built as an ellipsoid with three equal bounding-box lengths, tessellated 128 × 128, computed-component geometry read back from the results CSV | Wetted area 12.565032 m², volume 4.187657 m³ | `4πr²` = 12.566371 m² and `4/3πr³` = 4.188790 m³ | 0.011 % (area), 0.027 % (volume) | 321–423 ms | `fnv1a64-96a2987052e5f540` |
 | KiCad `kicad-cli pcb drc` | 10.0.8 | Two boards, three track pairs on separate nets each, 0.25 mm wide: gaps 0.10/0.15/0.05 mm on the first, 0.75/2.00/0.30 mm on the second, default 0.20 mm clearance | 3 clearance violations on the first board, 0 on the second | One violation per gap below the 0.20 mm rule: 3 and 0 by construction | 0.0 % (count error) | 1,773–2,075 ms | `fnv1a64-4f964d1a34b73103` |
+| DWSIM `Automation3` | 9.0.5 (on .NET 8.0.34) | A flowsheet created by `Automation3.CreateFlowsheet`, with Water, the Steam Tables (IAPWS-IF97) package and one material stream at 393.15 K, 101 325 Pa and 1 kg/s; then the same stream at 293.15 K | Mass enthalpy 2716.4707 kJ/kg at 120 °C and 84.0131 kJ/kg at 20 °C | IAPWS-IF97 tables at 0.1 MPa: 2716.6 kJ/kg superheated steam at 120 °C, 83.9 kJ/kg saturated liquid at 20 °C | 0.0048 % (steam), 0.13 % (liquid) | 4.5–10.8 s | `fnv1a64-d9eba6e59146f8f2` |
 | OpenFOAM `icoFoam` | v2412 | Planar Couette flow: 100 mm × 10 mm channel, 40 × 40 × 1 cells, cyclic inlet/outlet, top wall moving at 10 mm/s, bottom at rest, ν = 1e-5 m²/s (Re = 10), 2,000 steps of 0.01 s | Mid-channel profile after 20 s in 1,600 cells; worst departure from the exact profile 6.2 × 10⁻¹¹ m/s | Fully developed Couette flow is exactly `u(y) = U_wall · y / h`, independent of the viscosity | 6.2 × 10⁻⁷ % of the wall speed | 33,614 ms | `fnv1a64-e44fce9f506deb60` |
 
 Notes:
 
+- The DWSIM case is built through the vendor's own automation API rather than from a file: the
+  compound, the property package, the stream specification and the solve are all API calls, and
+  every number the adapter compares was reported by the solver. The helper program is C#, compiled
+  once into a cache directory by the .NET SDK and then executed, because DWSIM's assemblies are
+  .NET-only. The first run pays the compile (about 6 s of the 10.8 s); later runs take 4.5 s and
+  return byte-identical states.
+- DWSIM's COM-facing `Automation` class needs the Windows forms assembly, and an *empty* flowsheet
+  built by hand used to fail inside `Flowsheet2.Init()`. `Automation3` builds the same class with
+  no UI and solves headless on Linux, which is what this adapter uses; the earlier refusal is
+  recorded in `PR-008` rather than deleted.
 - The EnergyPlus case fixes both film coefficients as inputs and uses one construction on all six
   faces, so the steady-state answer follows from the layer resistance rather than from EnergyPlus's
   convection correlations; the last hour of a 24 h constant design day is sampled, where the

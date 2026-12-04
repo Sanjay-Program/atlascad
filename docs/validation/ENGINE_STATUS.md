@@ -7,7 +7,12 @@
 > registered engines. An engine that had no adapter, or whose module or binary was absent on
 > the host that ran this, is listed as refused rather than omitted.
 
-20 of 24 engines completed a benchmark on this host.
+21 of 24 engines completed a benchmark on this host.
+
+> The `dwsim` row was measured on the same host with `ATLAS_DWSIM` and `ATLAS_DOTNET` set, on
+> 2026-12-04, after the rest of the table was generated; every other row is from the run above.
+> The three `n/a (in-process)` rows are the built-in kernels, which run inside the server rather
+> than as a separate solver, so they have no benchmark row to complete.
 
 | Engine | Health | Version | Benchmark | Headline deviation | Wall time | Provenance |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -15,7 +20,7 @@
 | `cad-cam` | healthy | 0.1.0 | n/a (in-process) | n/a | — | — |
 | `calculix` | healthy | 2.23 | completed | `error_percent` 4.040e-01 % | 60 ms | `fnv1a64-6221fbfc274608d5` |
 | `cantera` | healthy | 3.2.0 | completed | `lhv_error_percent` 3.209e-02 % | 344 ms | `fnv1a64-b59124b2db7db41d` |
-| `dwsim` | unavailable | — | refused | refused | — | — |
+| `dwsim` | healthy | 9.0.5 | completed | `error_percent` 4.758e-03 % | 4507 ms | `fnv1a64-d9eba6e59146f8f2` |
 | `energyplus` | healthy | 26.2.0-4bd7a1f26f | completed | `error_percent` 2.634e-13 % | 281 ms | `fnv1a64-bda2ac155e46901a` |
 | `epanet` | healthy | 1.5.0 | completed | `error_percent` 4.450e-05 % | 1289 ms | `fnv1a64-f110245f506efa0f` |
 | `gmsh` | healthy | 4.15.2 | completed | `volume_error_percent` 1.705e-13 % | 121 ms | `fnv1a64-31b1646a103d6bad` |

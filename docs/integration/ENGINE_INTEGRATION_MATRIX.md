@@ -1,9 +1,12 @@
 # AtlasCAD — Engine Integration Matrix
 
 
-> **Status correction (2026-11-27).** The execution models and formats below are the researched
-> upstream capabilities, not wired adapters. Only CalculiX and ngspice execute (benchmark scope).
-> See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
+> **Status correction (2026-12-04).** The execution models and formats below are the researched
+> upstream capabilities, not a description of the adapters. Twenty-one of the engines in this
+> matrix now run a real benchmark adapter, each compared against a closed-form or published
+> reference; the per-engine state is in
+> [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md) and the measured
+> numbers in [`../validation/ENGINE_BENCHMARKS.md`](../validation/ENGINE_BENCHMARKS.md).
 
 | Engine ID | Discipline | Upstream Version | Execution Model | Input Formats | Output Formats | Capabilities |
 |:---|:---|:---|:---|:---|:---|:---|
@@ -16,14 +19,14 @@
 | `openfoam`| CFD | `v11` | ProcessIsolated | OpenFOAM case dicts | VTK, polyMesh fields | Multiphase, turbulence (k-epsilon, k-omega) |
 | `su2` | Aerospace / CFD | `v8.0.1` | ProcessIsolated | `.cfg`, `.su2` | `.vtu`, `.csv` | Compressible Euler/Navier-Stokes, drag/lift |
 | `ifcopenshell` | BIM / Civil | `v0.7.0` | ProcessIsolated | `.ifc` (IFC2x3 / IFC4)| JSON, OBJ, DAE | Spatial hierarchy, building elements |
-| `energyplus` | BIM / Architecture | `v24.1.0` | ProcessIsolated | `.idf`, `.epw` | `.csv`, `.sql` | Hourly energy consumption, HVAC sizing |
+| `energyplus` | BIM / Architecture | `26.2.0` | ProcessIsolated | `.idf`, `.epw` | `.csv`, `.sql` | Hourly energy consumption, HVAC sizing |
 | `opensees`| Civil / Structural | `v3.6.0` | ProcessIsolated | `.tcl`, Python | JSON, time-series | Non-linear pushover, dynamic seismic frames |
 | `ngspice` | Electronics / ECAD| `ngspice-43`| CAbi / Subprocess | `.cir`, SPICE netlist | `.raw`, tabular CSV | DC sweep, AC frequency response, transient |
-| `kicad` | Electronics / ECAD| `8.0.2` | ProcessIsolated | `.kicad_sch`, `.kicad_pcb` | Gerber, Excellon, DRC | Schematic parity, PCB design rules |
+| `kicad` | Electronics / ECAD| `10.0.8` | ProcessIsolated | `.kicad_sch`, `.kicad_pcb` | Gerber, Excellon, DRC | Schematic parity, PCB design rules |
 | `pandapower` | Power Systems | `v2.14.11` | ProcessIsolated | JSON net model | JSON bus/branch metrics | Newton-Raphson AC power flow, IEC 60909 |
 | `opendss` | Power Systems | `v9.6.1` | CAbi | `.dss` script | Tabular CSV, binary | Distribution feeders, harmonics, solar PV |
 | `cantera` | Chemical Engineering | `v3.0.0` | CAbi / Subprocess | `.yaml`, `.cti` | JSON, CSV profiles | Chemical kinetics, combustion, flame speed |
-| `dwsim` | Process Flow | `v8.6.0` | ProcessIsolated | `.dwxmz`, XML | Property matrices | VLE/LLE thermodynamics, distillation |
+| `dwsim` | Process Flow | `v9.0.5` | ProcessIsolated | `.dwxmz`, XML | Property matrices | VLE/LLE thermodynamics, distillation |
 | `rdkit` | Chemistry / Materials | `2024.03.1` | CAbi / Subprocess | SMILES, `.mol`, `.sdf` | 3D PDB, mol blocks | 2D/3D structure generation, conformers |
 | `openvsp` | Aerospace | `OpenVSP-3.38.0`| ProcessIsolated | `.vsp3` script | `.stl`, `.tri`, polar | Parametric aircraft lofting, aero panels |
 | `jsbsim` | Aerospace | `v1.2.0` | ProcessIsolated | XML flight model | Time-series telemetry | 6-DOF atmospheric flight dynamics |

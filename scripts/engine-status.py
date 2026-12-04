@@ -29,6 +29,7 @@ SLOW_ENGINES = {
     "su2": 600,
     "energyplus": 240,
     "kicad": 300,
+    "dwsim": 360,
     "modflow": 300,
     "jsbsim": 240,
     "swmm": 240,

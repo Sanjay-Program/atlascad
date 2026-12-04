@@ -74,7 +74,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Cantera** | `github.com/Cantera/cantera` | `v3.0.0` | BSD-3-Clause | C++ | Chemical kinetics, thermodynamics, and transport processes | C++ / Python bridge | **BENCHMARK ADAPTER** |
-| **DWSIM** | `github.com/DanWBR/dwsim` | `v8.6.0` | GPL-3.0 | C# / .NET | Chemical process flowsheet simulation and unit operations | CLI / IPC bridge | **NO ADAPTER** |
+| **DWSIM** | `github.com/DanWBR/dwsim` | `v9.0.5` | GPL-3.0 | C# / .NET | Chemical process flowsheet simulation and unit operations | .NET automation assembly | **Benchmark adapter** (`Automation3`) |
 | **RDKit** | `github.com/rdkit/rdkit` | `Release_2024_03_1` | BSD-3-Clause | C++ | Cheminformatics, 2D/3D molecular structure generation | C++ library / Python adapter | **BENCHMARK ADAPTER** |
 | **LAMMPS** | `github.com/lammps/lammps` | `patch_2Aug2023` | GPL-2.0 | C++ | Classical molecular dynamics simulation | CLI subprocess worker | **RESEARCHED** |
 

@@ -32,7 +32,7 @@ those twelve. General job execution does not exist, so `/api/engines/run` refuse
 | `pandapower` | Power systems | **BENCHMARK ADAPTER** (`atlas-engine-manager::pandapower`) | Refuses (`501`) | Real pandapower 3.2.1 two-bus power flow, 2.5e-14 % from the exact voltage root, 5 iterations |
 | `opendss` | Distribution | **BENCHMARK ADAPTER** (`atlas-engine-manager::opendss`, through OpenDSSDirect) | Refuses (`501`) | Real OpenDSSDirect 0.9.4 three-phase feeder: load bus 0.999356359442962 pu vs the quadratic root 0.9993562956388551 pu (6.4e-6 %), losses 0.6439117296954501 kW vs `3 I² R` 0.643911805562509 kW |
 | `cantera` | Chemical kinetics | **BENCHMARK ADAPTER** (`atlas-engine-manager::cantera`) | Refuses (`501`) | Real Cantera 3.2.0 thermochemistry: methane LHV 802.557 kJ/mol vs the standard 802.3 (0.032 %), flame temperature 2,224.6 K |
-| `dwsim` | Process flowsheet | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
+| `dwsim` | Process flowsheet | **BENCHMARK ADAPTER** (`atlas-engine-manager::dwsim`, through `Automation3` on the .NET runtime) | Refuses (`501`) | Real DWSIM 9.0.5 flowsheet built through `Automation3` on .NET 8.0.34: pure water at 120 °C and 1 atm solves to 2716.4707 kJ/kg against the IAPWS-IF97 table 2716.6 kJ/kg (0.0048 %), and the 20 °C liquid state to 84.013 against 83.9 kJ/kg (0.13 %) |
 | `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER** (`atlas-engine-manager::rdkit`) | Refuses (`501`) | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses |
 | `openvsp` | Aerospace design | **BENCHMARK ADAPTER** (`atlas-engine-manager::openvsp`, through `vspscript`) | Refuses (`501`) | Real OpenVSP 3.57.1 sphere of radius 1 m as a three-equal-length ellipsoid, tessellated 128 × 128: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %) |
 | `jsbsim` | Flight dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::jsbsim`, through the Python bindings) | Refuses (`501`) | Real JSBSim 1.3.3 standard atmosphere at seven altitudes against the 1976 ISA closed form: 0.47 % worst (pressure and density), 0.057 % temperature; no trim result is claimed because its trim solver rejects the bundled models |
@@ -45,12 +45,13 @@ those twelve. General job execution does not exist, so `/api/engines/run` refuse
 ## Summary
 
 - **3** built-in engines verified by tests.
-- **20** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
+- **21** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
   Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim,
-  OpenFOAM, SU2, EnergyPlus, OpenVSP, KiCad); twelve of them are library adapters driven through a
-  separate Python interpreter and
-  eight are solver binaries.
-- **1** registry entry with no execution adapter; it refuses instead of returning a result (DWSIM).
+  OpenFOAM, SU2, EnergyPlus, OpenVSP, KiCad, DWSIM); twelve are library adapters driven through a
+  separate Python interpreter, eight are solver binaries, and one drives a .NET assembly through
+  `Automation3`.
+- No registry entry is left without an execution adapter. `/api/engines/run` still refuses with
+  `501`: running an arbitrary job is a separate, unbuilt feature, and the benchmark is not it.
 
 Adding an engine means implementing a process adapter that runs the real binary and parses its
 output, then verifying it against a closed-form or published reference. Registering a row in the

@@ -239,12 +239,17 @@ impl InstallationGuide {
                 engine_id: "dwsim".to_string(),
                 name: "DWSIM Chemical Process Simulator".to_string(),
                 canonical_git: "https://github.com/DanWBR/dwsim".to_string(),
-                pinned_tag: "v8.6.0".to_string(),
-                package_ubuntu_debian: Some("sudo apt install dwsim".to_string()),
-                package_fedora_rhel: Some("sudo dnf install dwsim".to_string()),
-                package_arch_aur: Some("yay -S dwsim".to_string()),
-                package_macos_brew: Some("brew install --cask dwsim".to_string()),
-                docker_image: Some("ghcr.io/atlascad/dwsim:8.6".to_string()),
+                // The adapter drives `DWSIM.Automation.Automation3` through the .NET SDK, so the
+                // vendor .deb (or the Windows installer) plus a .NET 8 runtime are both required.
+                pinned_tag: "v9.0.5".to_string(),
+                package_ubuntu_debian: Some(
+                    "sudo dpkg -i dwsim_9.0.5-amd64.deb && sudo apt install dotnet-sdk-8.0"
+                        .to_string(),
+                ),
+                package_fedora_rhel: Some("sudo dnf install dotnet-sdk-8.0".to_string()),
+                package_arch_aur: Some("yay -S dwsim dotnet-sdk".to_string()),
+                package_macos_brew: Some("brew install --cask dwsim dotnet-sdk".to_string()),
+                docker_image: Some("ghcr.io/atlascad/dwsim:9.0.5".to_string()),
             },
             Self {
                 engine_id: "rdkit".to_string(),

@@ -3948,6 +3948,7 @@ fn library_engines_run_a_verified_benchmark_or_refuse() -> Result<(), Box<dyn st
         "energyplus",
         "openvsp",
         "kicad",
+        "dwsim",
     ] {
         let (_dir, _path, handle) = fixture(&format!("engine_{engine_id}"), [20.0, 20.0, 10.0])?;
         let health = post(
@@ -3981,13 +3982,16 @@ fn library_engines_run_a_verified_benchmark_or_refuse() -> Result<(), Box<dyn st
             other => return Err(format!("unexpected health status {other:?}").into()),
         };
 
+        // The endpoint's own ceiling, so a solver that is slow by nature (SU2 meshes and iterates,
+        // EnergyPlus runs a design day) is not cut off by the default under a loaded test runner.
         let response = post(
             handle.addr(),
             "/api/engines/benchmark",
-            &format!(r#"{{"engine_id":"{engine_id}"}}"#),
+            &format!(r#"{{"engine_id":"{engine_id}","timeout_seconds":600}}"#),
         )?;
         if available {
-            assert_eq!(response.status, 200);
+            let body = String::from_utf8_lossy(&response.body).into_owned();
+            assert_eq!(response.status, 200, "{engine_id} answered: {body}");
             let data = json(&response)?;
             assert_eq!(data["benchmark_status"], "completed");
             assert!(data["metrics"].is_object(), "metrics");
@@ -4238,14 +4242,27 @@ fn engine_discovery_guides_and_benchmark_api() -> Result<(), Box<dyn std::error:
         .ok_or("truck rep")?;
     assert_eq!(truck_rep["status"], "native");
 
-    // 3. POST /api/engines/benchmark refuses rather than reporting an invented accuracy score.
-    // `dwsim` has no execution adapter yet, so this stays an environment-independent refusal now
-    // that OpenFOAM, SU2, EnergyPlus and OpenVSP, the previous examples here, run real benchmarks.
+    // 3. POST /api/engines/benchmark never reports an accuracy score without a solver run. Every
+    // engine has an adapter now, so the answer depends on the host: a 501 whose kind is
+    // `unavailable` when the installation is absent (the usual case, and what `dwsim` needs both a
+    // DWSIM installation and the .NET SDK for), or a completed benchmark carrying the provenance of
+    // the run that produced it.
     let bench_resp = post(addr, "/api/engines/benchmark", r#"{"engine_id": "dwsim"}"#)?;
-    assert_eq!(bench_resp.status, 501);
-    let bench_data = json(&bench_resp)?;
-    assert_eq!(bench_data["error"]["kind"], "unavailable");
-    assert!(bench_data.get("accuracy_score").is_none());
+    match bench_resp.status {
+        501 => {
+            let bench_data = json(&bench_resp)?;
+            assert_eq!(bench_data["error"]["kind"], "unavailable");
+            assert!(bench_data.get("accuracy_score").is_none());
+        }
+        200 => {
+            let bench_data = json(&bench_resp)?;
+            let provenance = bench_data["provenance_hash"].as_str().ok_or("provenance")?;
+            assert!(provenance.starts_with("fnv1a64-"), "{provenance}");
+            let score = bench_data["accuracy_score"].as_f64().ok_or("score")?;
+            assert!((0.0..=1.0).contains(&score), "{score}");
+        }
+        other => return Err(format!("unexpected benchmark status {other}").into()),
+    }
 
     Ok(())
 }

@@ -61,7 +61,7 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 | EnergyPlus steady-state zone load | **Verified** | `/api/engines/benchmark` for `energyplus` runs a one-zone constant-temperature design day and compares the ideal-loads cooling rate with `G + ΣA·U·ΔT`: 1,381.068 W against 1,381.068 W (2.6 × 10⁻¹³ %) |
 | OpenVSP geometry | **Verified** | `/api/engines/benchmark` for `openvsp` builds a sphere in `vspscript`, tessellates it 128 × 128 and compares the computed wetted area and volume with 4πr² and 4/3πr³: 0.011 % and 0.027 % |
 | KiCad design rule check | **Verified** | `/api/engines/benchmark` for `kicad` runs `kicad-cli pcb drc` over two constructed boards; the three sub-rule gaps report exactly three clearance violations and the compliant board reports none |
-| DWSIM | **Refused** | The registry entry has no adapter; `/api/engines/*` returns 501 with "no solver was run". See `PR-008` |
+| DWSIM | **Benchmark adapter** | `Automation3` builds and solves a pure-water flowsheet on the .NET runtime; the steam-tables enthalpy matches IAPWS-IF97 to 0.0048 %. `/api/engines/run` still returns 501 with "no solver was run". See `PR-008` |
 | Regulatory certification / sign-off | **Absent** | `/api/report` returns a `DRAFT_NOT_RELEASED` report with measured volume and unassessed mass; no sign-offs are created |
 
 ## Agents and automation

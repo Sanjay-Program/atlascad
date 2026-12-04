@@ -470,13 +470,13 @@ impl EngineRegistry {
             id: EngineId::new("dwsim"),
             name: "DWSIM Chemical Process Flowsheet".to_string(),
             discipline: EngineDiscipline::Chemical,
-            version: "8.6.0".to_string(),
+            version: "9.0.5".to_string(),
             license: "GPL-3.0".to_string(),
             license_tier: LicenseTier::TierCStrongCopyleft,
             execution_model: ExecutionModel::ProcessIsolated,
             capabilities: vec![EngineCapability::ProcessFlowsheet],
             available: true,
-            binary_path: Some("/usr/bin/dwsim".to_string()),
+            binary_path: None,
             description: "Steady-state chemical process flowsheet simulation, distillation columns, and heat exchanger networks.".to_string(),
         });
 

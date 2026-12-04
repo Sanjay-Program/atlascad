@@ -27,7 +27,7 @@
 | **pandapower** | `https://github.com/e2nIEE/pandapower` | `v2.14.11` | Python | BSD-3-Clause | Python IPC worker bridge | **BENCHMARK ADAPTER** |
 | **opendss** | `https://github.com/tshort/OpenDSS` | `v9.6.1` | Pascal / C ABI | BSD-3-Clause | C ABI (`libdss_capi`) | **BENCHMARK ADAPTER** |
 | **cantera** | `https://github.com/Cantera/cantera` | `v3.0.0` | C++ | BSD-3-Clause | C++ / Python bridge | **BENCHMARK ADAPTER** |
-| **dwsim** | `https://github.com/DanWBR/dwsim` | `v8.6.0` | C# / .NET | GPL-3.0 | CLI / IPC bridge | **NO ADAPTER** |
+| **dwsim** | `https://github.com/DanWBR/dwsim` | `v9.0.5` | C# / .NET | GPL-3.0 | .NET automation assembly | **Benchmark adapter** (`Automation3`) |
 | **rdkit** | `https://github.com/rdkit/rdkit` | `Release_2024_03_1` | C++ | BSD-3-Clause | C++ library / Python adapter | **BENCHMARK ADAPTER** |
 | **openvsp** | `https://github.com/OpenVSP/OpenVSP` | `OpenVSP-3.38.0` | C++ | NASA Open Source 1.3 | CLI / VSP3 script generator | **NO ADAPTER** |
 | **jsbsim** | `https://github.com/JSBSim-Team/jsbsim` | `v1.2.0` | C++ | LGPL-2.1 | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
