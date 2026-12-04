@@ -159,7 +159,6 @@ impl EngineDiscovery {
                 "su2" => "SU2_CFD",
                 "ngspice" => "ngspice",
                 "kicad" => "kicad-cli",
-                "dwsim" => "dotnet",
                 "ifcopenshell" => "IfcConvert",
                 "energyplus" => "energyplus",
                 "opensees" => "OpenSees",
