@@ -34,7 +34,7 @@ those twelve. General job execution does not exist, so `/api/engines/run` refuse
 | `cantera` | Chemical kinetics | **BENCHMARK ADAPTER** (`atlas-engine-manager::cantera`) | Refuses (`501`) | Real Cantera 3.2.0 thermochemistry: methane LHV 802.557 kJ/mol vs the standard 802.3 (0.032 %), flame temperature 2,224.6 K |
 | `dwsim` | Process flowsheet | **NOT IMPLEMENTED** | Refuses (`501`) | No binary, no adapter |
 | `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER** (`atlas-engine-manager::rdkit`) | Refuses (`501`) | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses |
-| `openvsp` | Aerospace design | **BENCHMARK ADAPTER** (`atlas-engine-manager::openvsp`, through `vspscript`) | Refuses (`501`) | Real OpenVSP 3.57.1 sweep of a 128 × 128 tessellated sphere: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %) |
+| `openvsp` | Aerospace design | **BENCHMARK ADAPTER** (`atlas-engine-manager::openvsp`, through `vspscript`) | Refuses (`501`) | Real OpenVSP 3.57.1 sphere of radius 1 m as a three-equal-length ellipsoid, tessellated 128 × 128: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %) |
 | `jsbsim` | Flight dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::jsbsim`, through the Python bindings) | Refuses (`501`) | Real JSBSim 1.3.3 standard atmosphere at seven altitudes against the 1976 ISA closed form: 0.47 % worst (pressure and density), 0.057 % temperature; no trim result is claimed because its trim solver rejects the bundled models |
 | `mujoco` | Robotics dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::mujoco`) | Refuses (`501`) | Real MuJoCo 4.0.1 free fall: 5.094950949999747 m vs `z₀ − ½ g t²` 5.095 m (9.6e-4 %) |
 | `epanet` | Water hydraulics | **BENCHMARK ADAPTER** (`atlas-engine-manager::epanet`, through WNTR) | Refuses (`501`) | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %) |
@@ -45,11 +45,12 @@ those twelve. General job execution does not exist, so `/api/engines/run` refuse
 ## Summary
 
 - **3** built-in engines verified by tests.
-- **16** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
+- **20** external engines with a real, benchmarked adapter (CalculiX, ngspice, Gmsh, pandapower,
   Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim,
-  OpenFOAM); twelve of them are library adapters driven through a separate Python interpreter and
-  four are solver binaries.
-- **5** registry entries with no execution adapter; they refuse instead of returning a result.
+  OpenFOAM, SU2, EnergyPlus, OpenVSP, KiCad); twelve of them are library adapters driven through a
+  separate Python interpreter and
+  eight are solver binaries.
+- **1** registry entry with no execution adapter; it refuses instead of returning a result (DWSIM).
 
 Adding an engine means implementing a process adapter that runs the real binary and parses its
 output, then verifying it against a closed-form or published reference. Registering a row in the
