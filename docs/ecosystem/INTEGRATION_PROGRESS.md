@@ -10,7 +10,7 @@ they have been replaced with the measured state below.
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
 | **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
-those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`) and `calculix` runs a submitted `*INP` deck (`calculix_input_deck`). Every other job type refuses with `501` and names what is supported. |
+those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), and `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`). Every other job type refuses with `501` and names what is supported. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
 ## Registry (24 engines)
@@ -22,7 +22,7 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 | Built-in CAM (`cad-cam`) | 3-axis toolpaths, G-code | **VERIFIED (built-in)** | n/a (crate API) | `cad-cam` tests; live-demo toolpath and G-code assertions |
 | `calculix` | Structural FEA | **BENCHMARK ADAPTER + document solve + job execution** (`atlas-engine-manager::calculix`, `execution`) | `calculix_input_deck` runs the submitted deck | Real `ccx` 2.23 axial-tension run, 0.404% vs `F L/(A E)`; a submitted C3D8 deck runs in 40 ms with a run-stable digest and a rejected deck returns `422` with the solver's `*ERROR`; `/api/engines/solve-document` solves the active model's Gmsh mesh (2,400 N, reactions balanced to 7.5e-7 %) and `/api/engines/thermal-document` conducts 600.0 W against `k A ΔT / L`; see [`ENGINE_BENCHMARKS.md`](../validation/ENGINE_BENCHMARKS.md) |
 | `ngspice` | Electronics / SPICE | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::ngspice`, `execution`) | `spice_netlist` runs the submitted deck | Real `ngspice` 41 RC step transient, 0.0101% vs `1 − exp(−t/RC)`; a submitted divider deck returns its solved operating point and a rejected deck returns `422` with the solver's log |
-| `gmsh` | Meshing | **BENCHMARK ADAPTER + document meshing** (`atlas-engine-manager::gmsh`) | Refuses (`501`) | Real `gmsh` 4.15.2: cube benchmark 726 tetrahedra at 1000 mm³, and `/api/engines/mesh-document` meshes the active model (6,369 tetrahedra, 12,000 mm³ within 3e-14%); the same mesh is handed to CalculiX by `/api/engines/solve-document` |
+| `gmsh` | Meshing | **BENCHMARK ADAPTER + document meshing + job execution** (`atlas-engine-manager::gmsh`, `execution`) | `gmsh_geo_mesh` meshes the submitted `.geo` script | Real `gmsh` 4.15.2: cube benchmark 726 tetrahedra at 1000 mm³, and `/api/engines/mesh-document` meshes the active model (6,369 tetrahedra, 12,000 mm³ within 3e-14%); the same mesh is handed to CalculiX by `/api/engines/solve-document`. A submitted `.geo` meshes a 10 mm cube in 100 ms (337 nodes, 1,728 elements, 1,108 tetrahedra) with a run-stable digest, and a script Gmsh rejects returns `422` with its own error text |
 | `openfoam` | CFD | **BENCHMARK ADAPTER** (`atlas-engine-manager::openfoam`, through `blockMesh` + `icoFoam`) | Refuses (`501`) | Real OpenFOAM v2412 planar Couette flow, 1,600 cells, Re = 10: mid-channel profile within 6.2e-11 m/s (6.2e-7 % of the wall speed) of the exact linear solution |
 | `su2` | Aerodynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::su2`, through `SU2_CFD`) | Refuses (`501`) | Real SU2 8.5.0 Mach 2 Euler flow over a 10° compression ramp, 21,600 triangles: ramp pressure ratio 1.704702 against the oblique-shock relation's 1.706579 (0.110 %) |
 | `ifcopenshell` | BIM | **BENCHMARK ADAPTER** (`atlas-engine-manager::ifcopenshell`) | Refuses (`501`) | Real IfcOpenShell 0.9.0.post1: IFC4 wall 2 × 3 × 0.2 m re-meshed to 1.2000000000000002 m³ against the analytic 1.2 m³ |
@@ -51,9 +51,9 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
   separate Python interpreter, eight are solver binaries, and one drives a .NET assembly through
   `Automation3`.
 - No registry entry is left without an execution adapter. `/api/engines/run` executes a job for
-  `ngspice` (a submitted `spice_netlist` deck) and `calculix` (a submitted `calculix_input_deck`);
-  for the other engines it refuses with `501` and names the job types that engine supports, rather
-  than returning a benchmark dressed as a job.
+  `ngspice` (a submitted `spice_netlist` deck), `calculix` (a submitted `calculix_input_deck`) and
+  `gmsh` (a submitted `gmsh_geo_mesh` script); for the other engines it refuses with `501` and names
+  the job types that engine supports, rather than returning a benchmark dressed as a job.
 
 ## Job execution contract
 
@@ -70,24 +70,27 @@ job costs nothing:
 | The solver ran and rejected the job | `422` | `status: failed`, `error.kind: solver_failed`, the solver's own log |
 | No installed solver | `501` | `unavailable`, message names the missing binary |
 
-Two engines answer today, both through their own batch entry point:
+Three engines answer today, each through its own batch entry point:
 
 | Engine | `job_type` | Parameter | What runs |
 | --- | --- | --- | --- |
 | `ngspice` | `spice_netlist` | `parameters.netlist` | `ngspice -b job.cir` on the submitted deck |
 | `calculix` | `calculix_input_deck` | `parameters.input_deck` | `ccx job` on the submitted `job.inp` |
+| `gmsh` | `gmsh_geo_mesh` | `parameters.geo` | `gmsh -nt 1 -3 -format msh2 -o job.msh job.geo` on the submitted script |
 
 Each deck is capped at 256 KiB, written to a private work directory, and run with a timeout clamped
 to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
 the deck produced. A deck is program text for the solver, exactly as it would be if run by hand; the
 endpoint sits behind the same defences as the rest of the studio API (same-origin check, and a token
-when the studio is not on loopback). A CalculiX deck must open with a `*` keyword card, which is
-refused with `400` before the solver starts.
+when the studio is not on loopback). A CalculiX deck must open with a `*` keyword card and a Gmsh
+script must contain a `;` terminated statement; either is refused with `400` before the solver
+starts.
 
-`provenance_hash` digests the submitted deck and the data files it wrote: for ngspice every produced
-file except the log, and for CalculiX `job.dat` plus `job.frd`. Two records are excluded because they
-change on every otherwise identical run — the ngspice log (wall-clock timestamps and free memory) and
-the CalculiX `.frd` header (date, time, host) — while the CalculiX `.sta`/`.cvg`/`spooles.out`
+`provenance_hash` digests the submitted input and the data files it wrote: for ngspice every
+produced file except the log, for CalculiX `job.dat` plus `job.frd`, and for Gmsh the `.msh` it
+wrote. Records that change on every otherwise identical run are excluded — the ngspice log
+(wall-clock timestamps and free memory), the CalculiX `.frd` header (date, time, host) and the Gmsh
+console log (start/stop times and solve durations) — while the CalculiX `.sta`/`.cvg`/`spooles.out`
 bookkeeping is listed as an artifact but kept out of the digest.
 
 Adding an engine means implementing a process adapter that runs the real binary and parses its

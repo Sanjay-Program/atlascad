@@ -4,8 +4,9 @@
 
 Earlier versions of this log recorded "Passed Gates A–D" for a dozen engines. Those gates were not
 run: no engine binary was built, wrapped or validated at the time. What was done is provenance
-research — canonical repository, pinned release, SPDX licence — and, for two engines, a real
-execution adapter.
+research — canonical repository, pinned release, SPDX licence — and then, in the adapter rounds,
+a real benchmarked execution adapter for twenty-one engines; three of those also execute a
+submitted solver input through `/api/engines/run`. The `State` column below records what has run.
 
 | Upstream ID | Canonical URL | Pinned reference | Licence | State |
 | --- | --- | --- | --- | --- |

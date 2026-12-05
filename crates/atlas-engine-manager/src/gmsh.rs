@@ -155,6 +155,141 @@ pub fn run_cube_mesh_benchmark(timeout: Duration) -> Result<GmshBenchmark, Strin
     })
 }
 
+/// Node and element counts read from a mesh file, split by dimension.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct MshCounts {
+    pub nodes: usize,
+    pub elements: usize,
+    /// Elements of MSH type 4, the four-node tetrahedra a structural solver can use.
+    pub tetrahedra: usize,
+}
+
+/// What one run of a caller-supplied `.geo` script produced.
+///
+/// `exit_code` is `gmsh`'s own: a script with an error exits non-zero, and Gmsh may still write a
+/// partial mesh in that case, so the caller must read the exit code rather than the file's presence.
+/// `log` is Gmsh's console output, which carries wall-clock timings and is therefore not hashed.
+#[derive(Debug, Clone, Serialize)]
+pub struct GeoMeshRun {
+    pub solver_version: String,
+    pub executable: String,
+    pub exit_code: Option<i32>,
+    pub log: String,
+    /// Counts read from the written mesh, or `None` when Gmsh wrote no mesh this parser reads.
+    pub counts: Option<MshCounts>,
+    pub mesh_bytes: u64,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted script and the mesh Gmsh wrote.
+    pub provenance_hash: String,
+}
+
+/// Mesh a caller-supplied `.geo` script with the installed `gmsh` and return what it wrote.
+///
+/// The script is written to a private work directory as `job.geo` and run as
+/// `gmsh -nt 1 -3 -format msh2 -o job.msh job.geo`, exactly as it would be by hand: nothing in the
+/// script is interpreted or rewritten. A script Gmsh rejects is still a completed run, so its
+/// non-zero exit code is returned instead of being turned into an error; only a missing binary, an
+/// unstartable process or a timeout return `Err`.
+pub fn run_geo_script(geo: &str, timeout: Duration) -> Result<GeoMeshRun, String> {
+    let executable =
+        discover_executable().ok_or("Gmsh is not installed: put gmsh on PATH or set ATLAS_GMSH")?;
+    let version = solver_version(&executable, timeout)?;
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let workdir = env::temp_dir().join(format!("atlas-gmsh-job-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&workdir)
+        .map_err(|error| format!("cannot create the solver workdir: {error}"))?;
+
+    let stem = "job";
+    fs::write(workdir.join(format!("{stem}.geo")), geo)
+        .map_err(|error| format!("cannot write the solver geometry: {error}"))?;
+    let mut command = Command::new(&executable);
+    command
+        .arg("-nt")
+        .arg("1")
+        .arg("-3")
+        .arg("-format")
+        .arg("msh2")
+        .arg("-o")
+        .arg(format!("{stem}.msh"))
+        .arg(format!("{stem}.geo"))
+        .current_dir(&workdir);
+
+    let started = Instant::now();
+    let outcome = match output_with_timeout(command, timeout) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&workdir);
+            return Err(error);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&outcome.stdout),
+        String::from_utf8_lossy(&outcome.stderr)
+    );
+    let mesh = fs::read(workdir.join(format!("{stem}.msh"))).unwrap_or_default();
+    let counts = count_msh(&String::from_utf8_lossy(&mesh));
+    let _ = fs::remove_dir_all(&workdir);
+
+    Ok(GeoMeshRun {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        exit_code: outcome.status.code(),
+        log,
+        counts,
+        mesh_bytes: mesh.len() as u64,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&[geo.as_bytes(), mesh.as_slice()]),
+    })
+}
+
+/// Count nodes and elements in an MSH 2.2 file, or `None` when it is another format.
+///
+/// A caller's script can raise `Mesh.MshFileVersion`, so the mesh may not be the 2.2 file this run
+/// asked for. Reporting no counts is honest; guessing them from a different layout would not be.
+#[must_use]
+pub fn count_msh(text: &str) -> Option<MshCounts> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "$MeshFormat" {
+        return None;
+    }
+    if lines.next()?.trim() != "2.2 0 8" {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut counts = MshCounts::default();
+    let mut index = 0usize;
+    while index < lines.len() {
+        match lines[index].trim() {
+            "$Nodes" => {
+                counts.nodes = lines.get(index + 1)?.trim().parse::<usize>().ok()?;
+                index += 2 + counts.nodes;
+            }
+            "$Elements" => {
+                counts.elements = lines.get(index + 1)?.trim().parse::<usize>().ok()?;
+                for line in lines.iter().skip(index + 2).take(counts.elements) {
+                    if line
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|kind| kind.parse().ok())
+                        == Some(4)
+                    {
+                        counts.tetrahedra += 1;
+                    }
+                }
+                index += 2 + counts.elements;
+            }
+            _ => index += 1,
+        }
+    }
+    Some(counts)
+}
+
 fn run_in_workdir(
     executable: &PathBuf,
     workdir: &PathBuf,
@@ -677,6 +812,64 @@ mod tests {
         assert_eq!(mesh.tetrahedra.len(), 1);
         let volume = tet_volume(&mesh, mesh.tetrahedra[0]);
         assert!((volume - 1.0 / 6.0).abs() < 1e-12, "volume = {volume}");
+        Ok(())
+    }
+
+    #[test]
+    fn counts_are_read_from_a_mesh_and_another_format_is_not_guessed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let msh = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n\
+                   $Nodes\n4\n\
+                   1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n$EndNodes\n\
+                   $Elements\n2\n\
+                   1 4 2 0 1 1 2 3 4\n2 2 2 0 1 1 2\n$EndElements\n";
+        let counts = count_msh(msh).ok_or("the MSH 2.2 counts were not read")?;
+        assert_eq!(counts.nodes, 4);
+        assert_eq!(counts.elements, 2);
+        assert_eq!(counts.tetrahedra, 1);
+        // MSH 4.1 stores nodes in blocks; reporting 2.2 counts from it would be a guess.
+        assert_eq!(count_msh("$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_geo_script_meshes_when_gmsh_is_installed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: gmsh is not installed in this environment");
+            return Ok(());
+        }
+        let geo = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 10, 10, 10};\n\
+                   Mesh.CharacteristicLengthMax = 4;\nMesh 3;\n";
+        let run = run_geo_script(geo, Duration::from_secs(60)).map_err(std::io::Error::other)?;
+        assert_eq!(run.exit_code, Some(0));
+        let counts = run.counts.ok_or("gmsh wrote no MSH 2.2 mesh")?;
+        assert!(counts.nodes > 0);
+        assert!(counts.tetrahedra > 0);
+        assert!(run.mesh_bytes > 0);
+        assert!(run.provenance_hash.starts_with("fnv1a64-"));
+        // Gmsh's console log carries wall-clock times, so the digest must not include it: the same
+        // script has to hash the same on a second run.
+        let again = run_geo_script(geo, Duration::from_secs(60)).map_err(std::io::Error::other)?;
+        assert_eq!(again.provenance_hash, run.provenance_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_geo_script_reports_its_exit_code() -> Result<(), Box<dyn std::error::Error>> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: gmsh is not installed in this environment");
+            return Ok(());
+        }
+        // A surface over an unknown curve loop: Gmsh reports the error and exits non-zero.
+        let geo = "Point(1) = {0, 0, 0, 1};\nSurface(1) = {1};\n";
+        let run = run_geo_script(geo, Duration::from_secs(60)).map_err(std::io::Error::other)?;
+        assert_eq!(run.exit_code, Some(1));
+        assert!(
+            run.log.contains("Error") || run.log.contains("error"),
+            "the log should carry Gmsh's error text: {}",
+            run.log
+        );
         Ok(())
     }
 }

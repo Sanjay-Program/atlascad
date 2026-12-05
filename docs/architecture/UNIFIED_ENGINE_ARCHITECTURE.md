@@ -47,13 +47,14 @@ solver takes its own input format.
 
 `EngineManager::execute_job` delegates to `atlas_engine_manager::execution::execute`, which owns the
 only job semantics the project implements. An engine is wired there only when its solver has a
-genuinely general entry point — a whole input deck — so a job always means "run this deck", which is
-exactly what running the solver by hand would do:
+genuinely general entry point — a whole solver input that the tool reads in batch mode — so a job
+always means "run this input", which is exactly what running the solver by hand would do:
 
 | Engine | `job_type` | Parameter | Runs |
 | --- | --- | --- | --- |
 | `ngspice` | `spice_netlist` | `parameters.netlist` | `ngspice -b` on the submitted deck |
 | `calculix` | `calculix_input_deck` | `parameters.input_deck` | `ccx` on the submitted `.inp` |
+| `gmsh` | `gmsh_geo_mesh` | `parameters.geo` | `gmsh -nt 1 -3 -format msh2` on the submitted `.geo` |
 
 Every other engine or job type returns `ExecutionError::Unsupported` (HTTP `501`) naming the
 supported types; a malformed request returns `Invalid` (`400`); a solver that runs and rejects the

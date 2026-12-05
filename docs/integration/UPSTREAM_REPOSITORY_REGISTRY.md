@@ -6,7 +6,7 @@
 > **Status correction (2026-12-05).** `ADAPTED` previously meant only "source identified".
 > Twenty-one external projects now have execution adapters (benchmark scope); every row without an
 > adapter says `NO ADAPTER`. Job execution through `/api/engines/run` is wired for whole solver
-> decks (ngspice `spice_netlist`, CalculiX `calculix_input_deck`).
+> inputs (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`).
 > See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 | Engine ID | Canonical Upstream Repository | Pinned Release / Commit | Primary Language | License | Target Integration Path | Current Status |

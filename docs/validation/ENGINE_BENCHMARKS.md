@@ -126,11 +126,13 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Two engines have a general job adapter, each through the batch entry point its own
+"run this job". Three engines have a general job adapter, each through the batch entry point its own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
-`parameters.netlist`, and `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
-`parameters.input_deck`. Each is written to a private work directory and run as `ngspice -b` or
-`ccx`. The response carries the solver's own exit code, its log and the files the deck wrote.
+`parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
+`parameters.input_deck`, and `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
+`parameters.geo`. Each is written to a private work directory and run as `ngspice -b`, `ccx` or
+`gmsh -nt 1 -3 -format msh2`. The response carries the solver's own exit code, its log and the files
+the run wrote.
 
 Measured 2026-12-05 on ngspice 41:
 
@@ -152,11 +154,25 @@ Measured 2026-12-05 on CalculiX 2.23:
 | Deck absent, empty, over 256 KiB, or not opening with `*` | `400`, `bad_request`, before any solver starts |
 | `job_type: "static_fea"` on `calculix` | `501`, `unavailable`, message names `calculix_input_deck` |
 
-The digest covers the submitted deck and its data files. For ngspice that is every file the deck
-wrote except the log; for CalculiX it is `job.dat` and `job.frd`. The records that change on every
-otherwise identical run are excluded — ngspice's log carries wall-clock timestamps and free-memory
-figures, and CalculiX's `.frd` header carries the date, time, host and directory. A deck that writes
-a `wrdata` file therefore gets a digest over both the deck and that waveform, and a deck that only
+Measured 2026-12-05 on Gmsh 4.15.2:
+
+| Job | Result |
+| --- | --- |
+| `Box(1) = {0,0,0,10,10,10}`, `Mesh.CharacteristicLengthMax = 4`, `Mesh 3` | `status: completed`, exit 0, 100 ms, 337 nodes, 1,728 elements, 1,108 tetrahedra, `job.msh` 58,757 bytes, `fnv1a64-a694c830ca254a7a` |
+| The same script again | Same digest, same mesh file |
+| `Surface(1) = {1}` over an undefined curve loop | `422`, `solver_failed`, exit code 1, `Error : Unknown curve loop 1` |
+| Script absent, empty, over 256 KiB, or containing no `;` statement | `400`, `bad_request`, before the mesher starts |
+
+Gmsh writes its mesh deterministically: the same script produced a byte-identical `job.msh` on two
+runs, which is what makes the digest stable. Its console log is excluded because it records the
+start and stop wall-clock times and each meshing stage's duration.
+
+The digest covers the submitted input and its data files. For ngspice that is every file the deck
+wrote except the log; for CalculiX it is `job.dat` and `job.frd`; for Gmsh it is the `.msh` it wrote.
+The records that change on every otherwise identical run are excluded — ngspice's log carries
+wall-clock timestamps and free-memory figures, CalculiX's `.frd` header carries the date, time, host
+and directory, and Gmsh's log carries start/stop times and stage durations. A deck that writes a
+`wrdata` file therefore gets a digest over both the deck and that waveform, and a deck that only
 prints to the log gets a digest over the deck alone.
 
 ## Generated status
@@ -171,7 +187,7 @@ trust when this page and it disagree.
 Every registry entry has a benchmark adapter, so there is no engine without a measured row. What is
 still unmeasured: memory ceilings and hardware-GPU frame times (the headless frame-time figure on
 SwiftShader is recorded in PR-009 of the remediation backlog), a second independent reference for
-the CalculiX document solve, and job execution for the nineteen engines other than ngspice and
-CalculiX. For those engines the solver's entry point is a library call or a case directory (say an
+the CalculiX document solve, and job execution for the eighteen engines other than ngspice,
+CalculiX and Gmsh. For those engines the solver's entry point is a library call or a case directory (say an
 OpenFOAM tutorial layout), not a single deck, so a job adapter would have to define and document
 per-engine job semantics rather than hand the solver a file it already knows how to read.

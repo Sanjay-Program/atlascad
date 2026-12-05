@@ -4250,6 +4250,56 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         assert!(message.contains("ccx rejected"), "{message}");
     }
 
+    // 13. Gmsh takes a whole `.geo` script on the same endpoint. Text that is not a script is the
+    // caller's mistake, refused before the mesher starts.
+    let not_a_script = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "gmsh", "job_type": "gmsh_geo_mesh", "parameters": {"geo": "solid block"}}"#,
+    )?;
+    assert_eq!(not_a_script.status, 400);
+    let not_a_script = json(&not_a_script)?;
+    assert_eq!(not_a_script["error"]["kind"], "bad_request");
+
+    if atlas_engine_manager::gmsh::discover_executable().is_some() {
+        // 14. A submitted script really meshes: the response carries gmsh's own exit code and the
+        // counts read back from the mesh it wrote, not a synthesized mesh summary.
+        let cube = r#"{"engine_id": "gmsh", "job_type": "gmsh_geo_mesh", "parameters": {"geo": "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 10, 10, 10};\nMesh.CharacteristicLengthMax = 4;\nMesh 3;\n"}}"#;
+        let completed = post(addr, "/api/engines/run", cube)?;
+        let body = String::from_utf8_lossy(&completed.body).into_owned();
+        assert_eq!(completed.status, 200, "{body}");
+        let completed = json(&completed)?;
+        assert_eq!(completed["engine_id"], "gmsh");
+        assert_eq!(completed["status"], "completed");
+        assert_eq!(completed["metrics"]["exit_code"], 0);
+        assert!(
+            completed["metrics"]["tetrahedra"].as_u64().unwrap_or(0) > 0,
+            "a meshed cube must report tetrahedra: {}",
+            completed["metrics"]
+        );
+        assert!(
+            completed["metrics"]["mesh_bytes"].as_u64().unwrap_or(0) > 0,
+            "the mesher's file size must be reported"
+        );
+        assert_eq!(completed["metrics"]["artifacts"][0]["name"], "job.msh");
+        assert!(
+            completed["provenance_hash"]
+                .as_str()
+                .ok_or("provenance")?
+                .starts_with("fnv1a64-")
+        );
+
+        // 15. A script gmsh rejects is a failed computation with the mesher's own words.
+        let broken = r#"{"engine_id": "gmsh", "job_type": "gmsh_geo_mesh", "parameters": {"geo": "Point(1) = {0,0,0,1};\nSurface(1) = {1};\n"}}"#;
+        let failed = post(addr, "/api/engines/run", broken)?;
+        assert_eq!(failed.status, 422);
+        let failed = json(&failed)?;
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["error"]["kind"], "solver_failed");
+        let message = failed["error"]["message"].as_str().ok_or("message")?;
+        assert!(message.contains("gmsh rejected"), "{message}");
+    }
+
     Ok(())
 }
 

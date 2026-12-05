@@ -96,10 +96,14 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
 - **Live check (as recorded on 2026-11-26):** `POST /api/engines/run {"engine_id":"calculix",…}` → `501`,
   message ``no execution adapter is installed for `CalculiX…`; no solver was run and no result is
   reported``. CalculiX has since gained a deck adapter, so the same request now answers `400`
-  (`parameters.input_deck` is required) and a submitted `calculix_input_deck` runs `ccx`; engines
-  without an adapter still answer `501` with the same message.
-- **Remaining risk:** the UI still lists engines and offers run actions; they now fail visibly
-  rather than silently lying. Real adapters remain absent.
+  (`parameters.input_deck` is required) and a submitted `calculix_input_deck` runs `ccx`; `gmsh`
+  likewise answers `400` for a missing `parameters.geo` and meshes a submitted `gmsh_geo_mesh`
+  script; engines without an adapter still answer `501` with the same message.
+- **Remaining risk:** the UI still lists engines and offers run actions that send job types no
+  adapter implements (for example `transient_analysis` on `ngspice`), so those actions fail
+  visibly with `501` rather than silently lying. Twenty-one engines now have a real benchmarked
+  adapter and three execute submitted solver inputs, but engine-aware run actions in the UI are
+  not yet wired to them.
 
 ### PR-002 (P1) — Workflows auto-approved sensitive actions by default
 

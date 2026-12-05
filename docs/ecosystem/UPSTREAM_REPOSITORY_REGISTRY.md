@@ -4,8 +4,8 @@
 
 > **Status correction (2026-12-05).** `ADAPTED` here previously meant only "source identified".
 > Twenty-one external projects now have execution adapters (benchmark scope); every other external
-> row is `NO ADAPTER`. Job execution through `/api/engines/run` is wired for whole solver decks
-> (ngspice `spice_netlist`, CalculiX `calculix_input_deck`).
+> row is `NO ADAPTER`. Job execution through `/api/engines/run` is wired for whole solver inputs
+> (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`).
 > See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This registry catalogs the primary upstream open-source projects evaluated and integrated into the AtlasCAD unified engineering ecosystem. Every project is audited for license compatibility, technical architecture, and integration boundaries.

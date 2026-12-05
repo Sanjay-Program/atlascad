@@ -434,6 +434,36 @@ def run_live_demo() -> None:
             check(ccx_job_refused, "CalculiX job refuses without ccx (no fabricated job result)")
             print("  ✓ Engine Orchestration: CalculiX job refused (501, no solver installed here)")
 
+        # Gmsh takes a whole .geo script through the same endpoint.
+        geo_job = None
+        geo_job_refused = False
+        try:
+            geo_job = http_request(port, "POST", "/api/engines/run", body={
+                "engine_id": "gmsh",
+                "job_type": "gmsh_geo_mesh",
+                "parameters": {
+                    "geo": (
+                        'SetFactory("OpenCASCADE");\n'
+                        "Box(1) = {0, 0, 0, 10, 10, 10};\n"
+                        "Mesh.CharacteristicLengthMax = 4;\n"
+                        "Mesh 3;\n"
+                    )
+                },
+            })
+        except RuntimeError as err:
+            geo_job_refused = "501" in str(err) and "not installed" in str(err)
+        if geo_job:
+            metrics = geo_job.get("metrics", {})
+            check(geo_job.get("status") == "completed", "gmsh job completed")
+            check(metrics.get("exit_code") == 0, "gmsh job reported its own exit code 0")
+            check(metrics.get("tetrahedra", 0) > 0, "mesher wrote tetrahedra for the submitted script")
+            check(metrics.get("mesh_bytes", 0) > 0, "mesher wrote the job.msh file")
+            check(str(geo_job.get("provenance_hash", "")).startswith("fnv1a64-"), "gmsh job provenance digest recorded")
+            print(f"  ✓ Engine Orchestration: real Gmsh job run, exit 0, {metrics.get('nodes')} nodes / {metrics.get('tetrahedra')} tetrahedra, {geo_job.get('execution_time_ms')} ms")
+        else:
+            check(geo_job_refused, "gmsh job refuses without gmsh (no fabricated job result)")
+            print("  ✓ Engine Orchestration: gmsh job refused (501, no solver installed here)")
+
         mesh = None
         mesh_refused = False
         try:

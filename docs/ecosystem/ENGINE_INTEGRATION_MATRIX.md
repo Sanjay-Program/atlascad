@@ -6,8 +6,9 @@
 > execution adapter. Status now reflects what has actually run: `BUILT-IN / TESTED`, `BENCHMARK
 > ADAPTER` (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
 > IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim, OpenFOAM, SU2, EnergyPlus, OpenVSP,
-> KiCad, DWSIM) or `NO ADAPTER`. `ngspice` also executes submitted `spice_netlist` decks and
-> `calculix` submitted `calculix_input_deck` decks through `/api/engines/run`. See
+> KiCad, DWSIM) or `NO ADAPTER`. `ngspice` also executes submitted `spice_netlist` decks,
+> `calculix` submitted `calculix_input_deck` decks and `gmsh` submitted `gmsh_geo_mesh` scripts
+> through `/api/engines/run`. See
 > [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
@@ -22,7 +23,7 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **Built-in CAE** | Mechanical CAE | Voxel & tetrahedral FEA, linear static, modal, thermal | In-Process (Rust) | Triangulated Mesh, Material | Stress/Displacement Fields | Multi-threaded | **BUILT-IN / TESTED** |
 | **Built-in CAM** | Manufacturing | 3-axis CNC contouring, pocketing, facing, toolpath simulation | In-Process (Rust) | 2D Profile / Mesh, Tool Library | G-code (LinuxCNC, GRBL, Mach3) | Fast stack | **BUILT-IN / TESTED** |
 | **Open CASCADE (OCCT)**| Mechanical CAD | STEP AP242, IGES exchange, advanced fillets, curvature | C ABI / CLI worker | STEP, IGES, BREP | STEP, IGES, STL, glTF | Configurable | **BENCHMARK ADAPTER** |
-| **Gmsh** | Multiphysics Mesh | 2D/3D Delaunay, frontal tetrahedral mesh generation | Process-Isolated Subprocess | STEP, GEO, STL | MSH, VTK, INP | 4 Cores, 8 GB | **BENCHMARK ADAPTER** |
+| **Gmsh** | Multiphysics Mesh | 2D/3D Delaunay, frontal tetrahedral mesh generation | Process-Isolated Subprocess | STEP, GEO, STL | MSH, VTK, INP | 4 Cores, 8 GB | **BENCHMARK ADAPTER + JOB EXECUTION** (`gmsh_geo_mesh`) |
 | **CalculiX (`ccx`)** | Structural FEA | Non-linear static, dynamic contact, cyclic plasticity | Process-Isolated Subprocess | CalculiX `.inp` | FRD, DAT, VTK | 8 Cores, 16 GB | **BENCHMARK ADAPTER + job execution** (`calculix_input_deck`) |
 | **OpenFOAM** | Fluid Dynamics (CFD)| Incompressible/compressible Navier-Stokes, k-epsilon turbulence | Process-Isolated Subprocess | BlockMesh/SnappyHexMesh Case | OpenFOAM field data, VTK | Multi-core MPI | **BENCHMARK ADAPTER** |
 | **SU2** | Aerodynamics | Transonic airfoil analysis, Euler/RANS, lift/drag polar | Process-Isolated Subprocess | `.su2` mesh, `.cfg` config | Surface CSV, Flow VTU | Multi-core | **BENCHMARK ADAPTER** (Mach 2 ramp) |

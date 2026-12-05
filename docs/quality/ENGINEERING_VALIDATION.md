@@ -2,8 +2,8 @@
 
 > **Superseded for external engines (2026-12-05).** The engine registry no longer
 > synthesizes solver output: a benchmark runs a real installed solver or returns `501 unavailable`,
-> and `/api/engines/run` executes submitted solver decks (ngspice and CalculiX) while every other
-> job refuses with its supported types. The analytical solver validation below remains valid. Current status:
+> and `/api/engines/run` executes submitted solver inputs (ngspice decks, CalculiX decks and Gmsh
+> `.geo` scripts) while every other job refuses with its supported types. The analytical solver validation below remains valid. Current status:
 > [`ATLASCAD_PRODUCTION_READINESS_AUDIT.md`](ATLASCAD_PRODUCTION_READINESS_AUDIT.md).
 
 **As of:** 2026-11-03 · **Status:** Phase A, linear static CAE and its batch deployment job have
