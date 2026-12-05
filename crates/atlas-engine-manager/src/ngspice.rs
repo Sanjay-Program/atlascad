@@ -142,6 +142,120 @@ pub fn run_rc_step_benchmark(timeout: Duration) -> Result<NgspiceBenchmark, Stri
     })
 }
 
+/// Data files larger than this are hashed by nothing: reading a multi-gigabyte waveform into memory
+/// to digest it is not worth it, and the digest then covers the deck and the smaller files.
+const MAX_HASHED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// A file the user's netlist left behind in the solver work directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NetlistArtifact {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// What one run of a user-supplied netlist produced.
+///
+/// `exit_code` is ngspice's own: zero means it ran the deck, non-zero means it rejected it, and
+/// `log` holds the solver's log so the failure is reported with its own words rather than a guess.
+#[derive(Debug, Clone, Serialize)]
+pub struct NetlistRun {
+    pub solver_version: String,
+    pub executable: String,
+    pub exit_code: Option<i32>,
+    pub log: String,
+    /// Files the deck wrote besides the log, sorted by name.
+    pub artifacts: Vec<NetlistArtifact>,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted deck and the solver log.
+    pub provenance_hash: String,
+}
+
+/// Run a caller-supplied SPICE deck in batch mode and return the solver's own output.
+///
+/// Nothing about the deck is interpreted: it is written to a private work directory, handed to the
+/// installed `ngspice`, and the log and produced files are read back. A deck ngspice rejects is
+/// still a completed run, so the non-zero exit code is returned rather than turned into an error;
+/// only a missing binary, an unstartable process or a timeout return `Err`.
+pub fn run_netlist(netlist: &str, timeout: Duration) -> Result<NetlistRun, String> {
+    let executable = discover_executable()
+        .ok_or("ngspice is not installed: put ngspice on PATH or set ATLAS_NGSPICE")?;
+    let version = solver_version(&executable, timeout)?;
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let workdir =
+        env::temp_dir().join(format!("atlas-ngspice-job-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&workdir)
+        .map_err(|error| format!("cannot create the solver workdir: {error}"))?;
+
+    fs::write(workdir.join("job.cir"), netlist)
+        .map_err(|error| format!("cannot write the solver netlist: {error}"))?;
+    let mut command = Command::new(&executable);
+    command
+        .arg("-b")
+        .arg("-o")
+        .arg("job.log")
+        .arg("job.cir")
+        .current_dir(&workdir);
+
+    let started = Instant::now();
+    let outcome = match output_with_timeout(command, Duration::from_secs(2) + timeout) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&workdir);
+            return Err(error);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let log = fs::read_to_string(workdir.join("job.log")).unwrap_or_else(|_| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&outcome.stdout),
+            String::from_utf8_lossy(&outcome.stderr)
+        )
+    });
+    let mut artifacts: Vec<NetlistArtifact> = Vec::new();
+    // The solver log carries wall-clock timestamps and free-memory figures, so it is excluded from
+    // the digest; the deck plus every data file it wrote is what a re-run must reproduce.
+    let mut produced: Vec<Vec<u8>> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&workdir) {
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.path().is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "job.cir" {
+                continue;
+            }
+            let bytes = entry.metadata().map_or(0, |metadata| metadata.len());
+            if name != "job.log"
+                && bytes <= MAX_HASHED_FILE_BYTES
+                && let Ok(contents) = fs::read(entry.path())
+            {
+                produced.push(contents);
+            }
+            artifacts.push(NetlistArtifact { name, bytes });
+        }
+    }
+    artifacts.sort_by(|left, right| left.name.cmp(&right.name));
+    let _ = fs::remove_dir_all(&workdir);
+
+    let mut parts: Vec<&[u8]> = vec![netlist.as_bytes()];
+    parts.extend(produced.iter().map(Vec::as_slice));
+    let provenance_hash = provenance(&parts);
+    Ok(NetlistRun {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        exit_code: outcome.status.code(),
+        log,
+        artifacts,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash,
+    })
+}
+
 fn run_in_workdir(
     executable: &PathBuf,
     workdir: &PathBuf,

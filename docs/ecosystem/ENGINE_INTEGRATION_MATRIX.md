@@ -2,11 +2,12 @@
 
 ## Overview
 
-> **Status correction (2026-11-29).** Rows below were previously marked `ADAPTED` without an
+> **Status correction (2026-12-05).** Rows below were previously marked `ADAPTED` without an
 > execution adapter. Status now reflects what has actually run: `BUILT-IN / TESTED`, `BENCHMARK
 > ADAPTER` (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
-> IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim, OpenFOAM) or `NO ADAPTER`. See
-> [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
+> IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim, OpenFOAM, SU2, EnergyPlus, OpenVSP,
+> KiCad, DWSIM) or `NO ADAPTER`. `ngspice` also executes submitted `spice_netlist` decks through
+> `/api/engines/run`. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
 
@@ -27,12 +28,12 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **IfcOpenShell** | Architecture & BIM | IFC2x3 / IFC4 OpenBIM parsing, geometric decomposition | Process-Isolated / C ABI | `.ifc`, `.ifcxml` | Wavefront OBJ, glTF, JSON | 4 GB RAM | **BENCHMARK ADAPTER** |
 | **OpenSees** | Civil & Structural | Non-linear frame analysis, seismic response spectra | Process-Isolated CLI | OpenSees Tcl / Python script | Displacement time-history | 2 Cores | **BENCHMARK ADAPTER** |
 | **EnergyPlus** | Building Physics | Whole-building annual energy consumption, HVAC thermal | Process-Isolated CLI | EnergyPlus epJSON/IDF | CSV, SQL results | Single-thread | **BENCHMARK ADAPTER** (steady-state zone load) |
-| **ngspice** | Electronics / ECAD | Transient, AC small-signal, DC operating point SPICE | C ABI / Process-Isolated | SPICE Netlist (`.cir`) | Raw vector data, CSV | Fast stack | **BENCHMARK ADAPTER** |
+| **ngspice** | Electronics / ECAD | Transient, AC small-signal, DC operating point SPICE | C ABI / Process-Isolated | SPICE Netlist (`.cir`) | Raw vector data, CSV | Fast stack | **BENCHMARK ADAPTER + job execution** (`spice_netlist`) |
 | **KiCad CLI** | Electronics / ECAD | PCB design rule check (DRC), Gerber generation | Process-Isolated CLI | `.kicad_pcb`, `.kicad_sch` | Gerber, Excellon drill | 2 GB RAM | **BENCHMARK ADAPTER** (constructed clearance counts) |
 | **pandapower** | Electrical Power | Balanced 3-phase AC load flow, short circuit calculation | Python Subprocess IPC | JSON grid topology | Bus voltages, branch loads | 2 GB RAM | **BENCHMARK ADAPTER** |
 | **OpenDSS** | Electrical Power | Distribution feeder simulation, PV/storage hosting capacity | C ABI / Subprocess | OpenDSS script | Line losses, profile charts | 4 GB RAM | **BENCHMARK ADAPTER** |
 | **Cantera** | Chemical Engineering| Gas-phase kinetics, equilibrium, 1D laminar flames | Python / C++ Bridge | YAML / CTI mechanism | Species mole fractions | Single-thread | **BENCHMARK ADAPTER** |
-| **DWSIM** | Chemical Engineering| Steady-state chemical process flowsheets, distillation | Process-Isolated CLI | DWSIM flowsheet XML | Stream compositions, enthalpy | 4 Cores, 8 GB | **NO ADAPTER** |
+| **DWSIM** | Chemical Engineering| Steady-state chemical process flowsheets, distillation | Process-Isolated CLI | DWSIM flowsheet XML | Stream compositions, enthalpy | 4 Cores, 8 GB | **BENCHMARK ADAPTER** (IAPWS-IF97 enthalpy) |
 | **RDKit** | Molecular Modeling | 2D SMILES parsing, 3D conformer generation, MMFF94 forcefield | C++ ABI / Subprocess | SMILES, SDF, MOL | PDB, 3D MOL coordinates | 2 GB RAM | **BENCHMARK ADAPTER** |
 | **OpenVSP** | Aerospace | Parametric aircraft geometry, vortex lattice aerodynamics | Process-Isolated CLI | `.vsp3`, `.vspscript` | Aero polar data, STL | 4 Cores | **BENCHMARK ADAPTER** (sphere area and volume) |
 | **JSBSim** | Aerospace | 6-DOF atmospheric flight dynamics simulation | C++ / CLI Subprocess | Flight dynamics model XML | State telemetry CSV | Real-time | **BENCHMARK ADAPTER** |

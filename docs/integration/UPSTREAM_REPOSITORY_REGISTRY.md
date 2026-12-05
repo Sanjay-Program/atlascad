@@ -3,9 +3,10 @@
 ## Verified Canonical Repositories
 
 
-> **Status correction (2026-11-29).** `ADAPTED` previously meant only "source identified".
-> Twenty external projects now have execution adapters (benchmark scope); every other external
-> row is `NO ADAPTER`. See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
+> **Status correction (2026-12-05).** `ADAPTED` previously meant only "source identified".
+> Twenty-one external projects now have execution adapters (benchmark scope); every row without an
+> adapter says `NO ADAPTER`. Job execution through `/api/engines/run` is wired for ngspice decks.
+> See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 | Engine ID | Canonical Upstream Repository | Pinned Release / Commit | Primary Language | License | Target Integration Path | Current Status |
 |:---|:---|:---|:---|:---|:---|:---|
@@ -20,16 +21,16 @@
 | **openfoam** | `https://github.com/OpenFOAM/OpenFOAM-dev` | `v11` | C++ | GPL-3.0 | Case generator + runner subprocess | **BENCHMARK ADAPTER** |
 | **su2** | `https://github.com/su2code/SU2` | `v8.5.0` | C++ | LGPL-2.1 | Config generator + CLI worker | **BENCHMARK ADAPTER** |
 | **ifcopenshell**| `https://github.com/IfcOpenShell/IfcOpenShell`| `v0.7.0` | C++ / Python | LGPL-3.0 | CLI parser & serializer | **BENCHMARK ADAPTER** |
-| **energyplus** | `https://github.com/NREL/EnergyPlus` | `v24.1.0` | C++ | BSD-3-Clause | IDF model generator + CLI runner | **NO ADAPTER** |
+| **energyplus** | `https://github.com/NREL/EnergyPlus` | `26.2.0` | C++ | BSD-3-Clause | IDF/epJSON generator + CLI runner | **BENCHMARK ADAPTER** (steady-state zone load) |
 | **opensees** | `https://github.com/OpenSees/OpenSees` | `v3.6.0` | C++ / Tcl | BSD-like | Process-isolated CLI bridge | **BENCHMARK ADAPTER** |
 | **ngspice** | `https://github.com/ngspice/ngspice` | `ngspice-43` | C | BSD-3-Clause / LGPL | Shared library / CLI worker | **BENCHMARK ADAPTER** |
-| **kicad** | `https://gitlab.com/kicad/code/kicad` | `8.0.2` | C++ | GPL-3.0+ | File parser & CLI tool runner | **NO ADAPTER** |
+| **kicad** | `https://gitlab.com/kicad/code/kicad` | `10.0.8` | C++ | GPL-3.0+ | File parser & `kicad-cli` runner | **BENCHMARK ADAPTER** (DRC clearance counts) |
 | **pandapower** | `https://github.com/e2nIEE/pandapower` | `v2.14.11` | Python | BSD-3-Clause | Python IPC worker bridge | **BENCHMARK ADAPTER** |
 | **opendss** | `https://github.com/tshort/OpenDSS` | `v9.6.1` | Pascal / C ABI | BSD-3-Clause | C ABI (`libdss_capi`) | **BENCHMARK ADAPTER** |
 | **cantera** | `https://github.com/Cantera/cantera` | `v3.0.0` | C++ | BSD-3-Clause | C++ / Python bridge | **BENCHMARK ADAPTER** |
 | **dwsim** | `https://github.com/DanWBR/dwsim` | `v9.0.5` | C# / .NET | GPL-3.0 | .NET automation assembly | **Benchmark adapter** (`Automation3`) |
 | **rdkit** | `https://github.com/rdkit/rdkit` | `Release_2024_03_1` | C++ | BSD-3-Clause | C++ library / Python adapter | **BENCHMARK ADAPTER** |
-| **openvsp** | `https://github.com/OpenVSP/OpenVSP` | `OpenVSP-3.38.0` | C++ | NASA Open Source 1.3 | CLI / VSP3 script generator | **NO ADAPTER** |
+| **openvsp** | `https://github.com/OpenVSP/OpenVSP` | `3.57.1` | C++ | NASA Open Source 1.3 | CLI / `vspscript` generator | **BENCHMARK ADAPTER** (sphere area and volume) |
 | **jsbsim** | `https://github.com/JSBSim-Team/jsbsim` | `v1.2.0` | C++ | LGPL-2.1 | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
 | **mujoco** | `https://github.com/google-deepmind/mujoco` | `3.1.5` | C | Apache-2.0 | C API / Native wrapper | **BENCHMARK ADAPTER** |
 | **epanet** | `https://github.com/USEPA/EPANET` | `v2.2.0` | C | Public Domain / CC0 | C API (`libepanet2`) / CLI | **BENCHMARK ADAPTER** |

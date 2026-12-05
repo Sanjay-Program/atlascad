@@ -2,9 +2,10 @@
 
 ## Overview
 
-> **Status correction (2026-11-29).** `ADAPTED` here previously meant only "source identified".
-> Twenty external projects now have execution adapters (benchmark scope); every other external
-> row is `NO ADAPTER`. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
+> **Status correction (2026-12-05).** `ADAPTED` here previously meant only "source identified".
+> Twenty-one external projects now have execution adapters (benchmark scope); every other external
+> row is `NO ADAPTER`. Job execution through `/api/engines/run` is wired for ngspice decks.
+> See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This registry catalogs the primary upstream open-source projects evaluated and integrated into the AtlasCAD unified engineering ecosystem. Every project is audited for license compatibility, technical architecture, and integration boundaries.
 
@@ -52,7 +53,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **IfcOpenShell** | `github.com/IfcOpenShell/IfcOpenShell` | `v0.7.0` | LGPL-3.0 | C++ / Python | OpenBIM IFC2x3 / IFC4 parser, geometry extractor, and serializer | C ABI / CLI parser adapter | **BENCHMARK ADAPTER** |
 | **QGIS / GDAL** | `github.com/OSGeo/gdal` | `v3.9.0` | MIT / X11 | C++ | Geospatial raster/vector translation, terrain DEM import | Native library bindings / CLI | **NO ADAPTER** |
-| **EnergyPlus** | `github.com/NREL/EnergyPlus` | `v24.1.0` | BSD-3-Clause | C++ | Building whole-energy simulation, thermal comfort, HVAC sizing | IDF model generator + CLI runner | **NO ADAPTER** |
+| **EnergyPlus** | `github.com/NREL/EnergyPlus` | `26.2.0` | BSD-3-Clause | C++ | Building whole-energy simulation, thermal comfort, HVAC sizing | IDF/epJSON generator + CLI runner | **BENCHMARK ADAPTER** (steady-state zone load) |
 | **OpenGeoSys** | `github.com/ufz/ogs` | `6.5.2` | BSD-3-Clause | C++ | Geotechnical, groundwater, and subsurface mechanics | Subprocess solver adapter | **RESEARCHED** |
 
 ---

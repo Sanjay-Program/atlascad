@@ -4113,14 +4113,10 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     assert_eq!(bad_health.status, 404);
 
-    // 4-6. POST /api/engines/run refuses when no execution adapter is implemented. It must not
-    // return a synthesized stress, load-flow or transient result: an engineering result has to come
-    // from an engine that actually ran.
-    for (engine_id, job_type) in [
-        ("calculix", "static_fea"),
-        ("pandapower", "ac_load_flow"),
-        ("ngspice", "transient_analysis"),
-    ] {
+    // 4-5. POST /api/engines/run refuses when no job adapter exists. It must not return a
+    // synthesized stress or load-flow result: an engineering result has to come from an engine that
+    // actually ran.
+    for (engine_id, job_type) in [("calculix", "static_fea"), ("pandapower", "ac_load_flow")] {
         let body = format!(r#"{{"engine_id": "{engine_id}", "job_type": "{job_type}"}}"#);
         let refused = post(addr, "/api/engines/run", &body)?;
         assert_eq!(refused.status, 501, "engine {engine_id} must refuse");
@@ -4128,6 +4124,64 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(error["error"]["kind"], "unavailable");
         let message = error["error"]["message"].as_str().ok_or("message")?;
         assert!(message.contains("no execution adapter"), "{message}");
+    }
+
+    // 6. ngspice has a job adapter, so only an unknown job type refuses, and it says which type it
+    // does support instead of pretending no adapter exists.
+    let unsupported = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "ngspice", "job_type": "transient_analysis", "parameters": {"netlist": "* deck"}}"#,
+    )?;
+    assert_eq!(unsupported.status, 501);
+    let unsupported = json(&unsupported)?;
+    assert_eq!(unsupported["error"]["kind"], "unavailable");
+    let message = unsupported["error"]["message"].as_str().ok_or("message")?;
+    assert!(message.contains("no job adapter"), "{message}");
+    assert!(message.contains("spice_netlist"), "{message}");
+
+    // 7. A job with no deck is the caller's mistake, not an unavailable engine.
+    let missing_deck = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "ngspice", "job_type": "spice_netlist", "parameters": {}}"#,
+    )?;
+    assert_eq!(missing_deck.status, 400);
+    assert_eq!(json(&missing_deck)?["error"]["kind"], "bad_request");
+
+    // 8. With ngspice installed, a submitted deck really runs: the response carries the solver's
+    // own exit code, its log, and a digest over the deck and log.
+    if atlas_engine_manager::ngspice::discover_executable().is_some() {
+        let divider = r#"{"engine_id": "ngspice", "job_type": "spice_netlist", "parameters": {"netlist": "* divider\nV1 in 0 DC 10\nR1 in out 1k\nR2 out 0 1k\n.op\n.print op v(out)\n.end\n"}}"#;
+        let completed = post(addr, "/api/engines/run", divider)?;
+        let body = String::from_utf8_lossy(&completed.body).into_owned();
+        assert_eq!(completed.status, 200, "{body}");
+        let completed = json(&completed)?;
+        assert_eq!(completed["engine_id"], "ngspice");
+        assert_eq!(completed["status"], "completed");
+        assert_eq!(completed["metrics"]["exit_code"], 0);
+        let log = completed["metrics"]["log"].as_str().ok_or("log")?;
+        assert!(
+            log.contains("5.000000e+00") || log.contains("5.00000e+00"),
+            "the solver log should carry the solved node voltage:\n{log}"
+        );
+        assert!(
+            completed["provenance_hash"]
+                .as_str()
+                .ok_or("provenance")?
+                .starts_with("fnv1a64-")
+        );
+
+        // 9. A deck the solver rejects is a failed computation (422) with the solver's own words,
+        // not a synthesized result and not an unavailable engine.
+        let broken = r#"{"engine_id": "ngspice", "job_type": "spice_netlist", "parameters": {"netlist": "* broken\nV1 in 0 DC 10\nR1 in out 1k\nX1 out 0 nope\n.op\n.end\n"}}"#;
+        let failed = post(addr, "/api/engines/run", broken)?;
+        assert_eq!(failed.status, 422);
+        let failed = json(&failed)?;
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["error"]["kind"], "solver_failed");
+        let message = failed["error"]["message"].as_str().ok_or("message")?;
+        assert!(message.contains("exit code 1"), "{message}");
     }
 
     Ok(())

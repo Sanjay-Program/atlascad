@@ -15,9 +15,11 @@ removed.
 | CalculiX `ccx` | 2.23 | `pip install cad-ccx` (conda-forge build), rootless | Real axial-tension run parsed and compared with `F L/(A E)`: 0.404% error. See [`ENGINE_BENCHMARKS.md`](../validation/ENGINE_BENCHMARKS.md) |
 | ngspice | 41 | conda-forge via micromamba, rootless | Real RC step transient parsed and compared with `1 - exp(-t/RC)`: 0.0101% max error |
 
-Both external adapters are benchmark-scoped: `/api/engines/health` reports the detected binary and
-`/api/engines/benchmark` returns the measured comparison. General job execution is not implemented,
-so `/api/engines/run` refuses with `501`.
+Every adapter is benchmark-scoped: `/api/engines/health` reports the detected binary or imported
+module and `/api/engines/benchmark` returns the measured comparison against the independent
+reference. Job execution through `/api/engines/run` exists where an adapter has a general entry
+point — `ngspice` runs a submitted `spice_netlist` deck — and the other engines refuse with `501`
+and name the job types they support.
 
 ## Researched, not integrated
 

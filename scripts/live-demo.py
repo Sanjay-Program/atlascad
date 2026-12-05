@@ -372,6 +372,30 @@ def run_live_demo() -> None:
             check(spice_refused, "ngspice benchmark refuses without an installed solver (no fabricated accuracy)")
             print("  ✓ Engine Orchestration: ngspice benchmark refused (501, no solver installed here)")
 
+        # Job execution: /api/engines/run takes a deck and returns what the solver actually did.
+        job = None
+        job_refused = False
+        try:
+            job = http_request(port, "POST", "/api/engines/run", body={
+                "engine_id": "ngspice",
+                "job_type": "spice_netlist",
+                "parameters": {
+                    "netlist": "* AtlasCAD divider\nV1 in 0 DC 10\nR1 in out 1k\nR2 out 0 1k\n.op\n.print op v(out)\n.end\n"
+                },
+            })
+        except RuntimeError as err:
+            job_refused = "501" in str(err) and "ngspice is not installed" in str(err)
+        if job:
+            metrics = job.get("metrics", {})
+            check(job.get("status") == "completed", "ngspice job completed")
+            check(metrics.get("exit_code") == 0, "ngspice job reported its own exit code 0")
+            check("5.000000e+00" in str(metrics.get("log", "")), "solver solved the 1k/1k divider at 5 V")
+            check(str(job.get("provenance_hash", "")).startswith("fnv1a64-"), "job provenance digest recorded")
+            print(f"  ✓ Engine Orchestration: real ngspice job run, exit 0, 5.000000e+00 V at the divider midpoint, {job.get('execution_time_ms')} ms")
+        else:
+            check(job_refused, "job execution refuses without ngspice (no fabricated job result)")
+            print("  ✓ Engine Orchestration: ngspice job refused (501, no solver installed here)")
+
         mesh = None
         mesh_refused = False
         try:

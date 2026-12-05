@@ -3,9 +3,11 @@
 ## 1. Overview & Integration Objectives
 
 
-> **Status correction (2026-11-27).** This plan lists intended integrations, not delivered ones.
-> Only CalculiX and ngspice have execution adapters (benchmark scope); all other external engines
-> refuse with `501`. See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
+> **Status correction (2026-12-05).** This file is the original plan, not a status page: the
+> `NO ADAPTER` marks in it record what had not been built when it was written. Twenty-one external
+> engines now have benchmark adapters, every registry entry has one, and `ngspice` also runs
+> submitted decks through `/api/engines/run`. The current state is in
+> [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 The objective is to integrate verified, world-class open-source engineering engines into AtlasCAD without creating an unmanageable monolithic binary or violating open-source software licenses.
 

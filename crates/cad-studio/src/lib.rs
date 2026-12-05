@@ -15992,7 +15992,15 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                     parameters: body.parameters.unwrap_or_else(|| serde_json::json!({})),
                     timeout_seconds: body.timeout_seconds.unwrap_or(60),
                 };
-                let result = registry.execute_job(&job_req);
+                // Benchmarks prove an engine can run the case AtlasCAD ships; this runs the job the
+                // caller submitted. Engines without a job adapter refuse here rather than returning
+                // a synthesized result.
+                let result = match atlas_engine_manager::execution::execute(&job_req) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        return engine_execution_failure(&engine_id, &job_req.job_id, error);
+                    }
+                };
                 if result.success {
                     let target_node = match result.engine_id.as_str() {
                         "calculix" => Some("fea-structural"),
@@ -16008,13 +16016,6 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                             Ok(())
                         });
                     }
-                }
-                if !result.success {
-                    return error_response(&StudioError::Unavailable(
-                        result.error_message.unwrap_or_else(|| {
-                            "the engine adapter did not run; no result is reported".to_string()
-                        }),
-                    ));
                 }
                 let payload = serde_json::json!({
                     "job_id": result.job_id,
@@ -20168,6 +20169,30 @@ fn to_json<T: Serialize>(status: u16, payload: &T) -> http::Response {
 
 fn json_response(status: u16, payload: serde_json::Value) -> http::Response {
     to_json(status, &payload)
+}
+
+/// Map a job-execution failure onto the HTTP contract: an engine with no job adapter, or a solver
+/// that is not installed, is unavailable (501); a malformed request is the caller's (400); and a
+/// solver that ran and rejected the job is a failed computation (422) carrying its own words.
+fn engine_execution_failure(
+    engine_id: &cad_engineering::engine::EngineId,
+    job_id: &str,
+    error: atlas_engine_manager::execution::ExecutionError,
+) -> http::Response {
+    use atlas_engine_manager::execution::ExecutionError;
+    match error {
+        ExecutionError::Unsupported(message) => error_response(&StudioError::Unavailable(message)),
+        ExecutionError::Invalid(message) => error_response(&StudioError::BadRequest(message)),
+        ExecutionError::SolverFailed(message) => json_response(
+            422,
+            serde_json::json!({
+                "job_id": job_id,
+                "engine_id": engine_id.as_str(),
+                "status": "failed",
+                "error": { "kind": "solver_failed", "message": message },
+            }),
+        ),
+    }
 }
 
 fn error_response(error: &StudioError) -> http::Response {

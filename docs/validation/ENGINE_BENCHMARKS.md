@@ -123,6 +123,29 @@ Notes:
 - `provenance_hash` is FNV-1a over the deck/netlist plus the solver's output file. It is a content
   digest for reproducing a run, not a signature or a certification.
 
+## Job execution through `/api/engines/run`
+
+Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
+"run this job". Only `ngspice` has a general job adapter today: `job_type: "spice_netlist"` carries a
+SPICE deck in `parameters.netlist`, which is written to a private work directory and run with
+`ngspice -b`. The response carries the solver's own exit code, its log and the files the deck wrote.
+
+Measured 2026-12-05 on ngspice 41:
+
+| Job | Result |
+| --- | --- |
+| 1 kΩ/1 kΩ divider across 10 V, `.op` + `.print op v(out)` | `out` 5.000000e+00 V, `in` 1.000000e+01 V, `v1#branch` −5.00000e-03 A, exit 0, 20 ms, `fnv1a64-2372c9cf95273b50` |
+| The same deck again | Same digest and same solved values |
+| Unknown subcircuit (`X1 out 0 nope`) | `422`, `solver_failed`, exit code 1, `Error: unknown subckt: x1 out 0 nope` |
+| Deck absent or over 256 KiB | `400`, `bad_request`, before any solver starts |
+| `calculix`/`pandapower` or an unknown job type | `501`, `unavailable`, message names the supported job types |
+
+The digest covers the submitted deck and every data file the deck wrote. The solver log is excluded
+because ngspice stamps it with wall-clock time and free-memory figures, so hashing it would make the
+digest change on every otherwise identical run. A deck that writes a `wrdata` file therefore gets a
+digest over both the deck and that waveform, and a deck that only prints to the log gets a digest
+over the deck alone.
+
 ## Generated status
 
 [`ENGINE_STATUS.md`](ENGINE_STATUS.md) is produced by `scripts/engine-status.py` against a running
@@ -132,7 +155,7 @@ trust when this page and it disagree.
 
 ## Not measured
 
-No benchmark exists for EnergyPlus, KiCad, DWSIM or OpenVSP: those 4 registry entries have no
-execution adapter under `/api/engines/*`, so the endpoint refuses with `501`. Memory ceilings and hardware-GPU frame times
-are also unmeasured; the headless frame-time figure on SwiftShader is recorded in PR-009 of the
-remediation backlog instead.
+Every registry entry has a benchmark adapter, so there is no engine without a measured row. What is
+still unmeasured: memory ceilings and hardware-GPU frame times (the headless frame-time figure on
+SwiftShader is recorded in PR-009 of the remediation backlog), a second independent reference for
+the CalculiX document solve, and job execution for the engines other than ngspice.

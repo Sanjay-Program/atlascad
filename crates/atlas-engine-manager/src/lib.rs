@@ -7,9 +7,10 @@
 //! in a
 //! separate process: CalculiX (and the document solve built on the Gmsh mesh), ngspice, Gmsh,
 //! pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS,
-//! SWMM, JSBSim, OpenFOAM, SU2, EnergyPlus, OpenVSP, KiCad, DWSIM. Job execution is a separate
-//! matter: `/api/engines/run` is not implemented and says so, which is
-//! what the HTTP layer reports.
+//! SWMM, JSBSim, OpenFOAM, SU2, EnergyPlus, OpenVSP, KiCad, DWSIM. Job execution through
+//! `/api/engines/run` is wired for engines with a general entry point: `ngspice` runs a submitted
+//! SPICE deck in batch mode and returns the solver's own log. Every other engine refuses with the
+//! supported job types instead of a synthesized result.
 
 pub mod adapters;
 pub mod calculix;
@@ -20,6 +21,7 @@ pub mod discovery;
 pub mod dwsim;
 pub mod energyplus;
 pub mod epanet;
+pub mod execution;
 pub mod gmsh;
 pub mod health;
 pub mod ifcopenshell;

@@ -43,13 +43,14 @@ impl EngineManager {
         self.registry.test_health(id)
     }
 
-    /// Execute a solver job.
+    /// Execute a solver job through the same dispatcher the HTTP layer uses.
+    ///
+    /// Routing both callers through [`crate::execution::execute`] keeps one answer to "what can
+    /// run": an engine with a job adapter runs, and the rest refuse with their supported types
+    /// rather than a generic failure.
     pub fn execute_job(&self, req: &EngineJobRequest) -> Result<EngineJobResult, CoreError> {
-        let result = self.registry.execute_job(req);
-        match (&result.success, &result.error_message) {
-            (false, Some(err)) => Err(CoreError::OperationFailed(err.clone())),
-            _ => Ok(result),
-        }
+        crate::execution::execute(req)
+            .map_err(|error| CoreError::OperationFailed(error.to_string()))
     }
 
     /// Configure resource ceilings for an engine.
