@@ -15261,9 +15261,25 @@ fn route(state: &Arc<Mutex<StudioState>>, request: &http::Request, port: u16) ->
         ("GET", "/api/engines") => {
             let registry = cad_engineering::engine::EngineRegistry::new();
             let list = registry.list();
+            // Only engines with a real job adapter advertise one, so a client can tell what it can
+            // submit before it submits it. The contract names the job type and the parameters it
+            // requires; an engine absent from this list refuses every job type.
+            let job_contracts: Vec<serde_json::Value> = list
+                .iter()
+                .filter_map(|info| {
+                    atlas_engine_manager::execution::contract(info.id.as_str()).map(|contract| {
+                        serde_json::json!({
+                            "engine_id": info.id.as_str(),
+                            "job_type": contract.job_type,
+                            "parameters": contract.parameters,
+                        })
+                    })
+                })
+                .collect();
             let payload = serde_json::json!({
                 "count": list.len(),
                 "engines": list,
+                "job_contracts": job_contracts,
             });
             json_response(200, payload)
         }
@@ -16017,14 +16033,25 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         });
                     }
                 }
+                // The solver's own log lives inside its output; lifting it out keeps a client from
+                // having to know each adapter's output shape, and the warnings stay warnings so they
+                // are not mistaken for solver output.
+                let solver_log = result
+                    .output
+                    .get("log")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 let payload = serde_json::json!({
                     "job_id": result.job_id,
                     "engine_id": result.engine_id.as_str(),
+                    "job_type": result.output.get("job_type").cloned(),
                     "discipline": format!("{:?}", engine_info.discipline).to_lowercase(),
                     "status": "completed",
                     "execution_time_ms": result.elapsed_ms,
                     "metrics": result.output,
-                    "logs": result.warnings,
+                    "solver_log": solver_log,
+                    "warnings": result.warnings,
                     "provenance_hash": result.provenance_hash,
                 });
                 json_response(200, payload)

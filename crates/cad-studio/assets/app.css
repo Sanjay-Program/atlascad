@@ -4453,6 +4453,59 @@ body.clean-screen .workspace {
   word-break: break-all;
 }
 
+.engine-job-composer {
+  background: var(--bg);
+  border: 1px solid var(--accent, #38bdf8);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.engine-job-composer-hint {
+  margin: 0 0 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.engine-job-composer-fields {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.engine-job-composer-fields label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.engine-job-composer-fields textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  font-family: monospace;
+  font-size: 10.5px;
+  line-height: 1.35;
+  background: var(--panel, #0b1220);
+  color: var(--text, #e2e8f0);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+.engine-job-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.engine-job-composer-note {
+  font-size: 10px;
+  color: var(--muted);
+}
+
 /* =====================================================================
    ENTERPRISE SAAS SUITE ($10K/MO WORKSTATION)
    ===================================================================== */

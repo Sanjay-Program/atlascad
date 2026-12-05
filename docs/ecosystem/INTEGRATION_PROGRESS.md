@@ -60,11 +60,14 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 
 `POST /api/engines/run` takes `{ "engine_id", "job_id", "job_type", "parameters", "timeout_seconds" }`.
 The request is matched against the engine's job adapter before any solver starts, so an unsupported
-job costs nothing:
+job costs nothing. `GET /api/engines` publishes the same match as `job_contracts` — one entry per
+engine with an adapter, naming its job type and the `parameters` keys it reads — so a client can
+build a valid submission without guessing, and the studio's engine manager uses it to enable
+**Run Job** only where a job can actually run:
 
 | Outcome | Status | Body |
 | --- | --- | --- |
-| The job ran | `200` | `status: completed`, `metrics` with the solver's own output, `logs`, `provenance_hash` |
+| The job ran | `200` | `status: completed`, `job_type`, `metrics` with the solver's own output, `solver_log`, `warnings`, `provenance_hash` |
 | Unknown engine | `404` | `not_found` |
 | No job adapter / job type | `501` | `unavailable`, message names the supported job types |
 | Malformed request (missing or oversized deck) | `400` | `bad_request` |

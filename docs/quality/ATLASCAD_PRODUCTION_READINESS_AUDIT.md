@@ -100,11 +100,15 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
   likewise answers `400` for a missing `parameters.geo` and meshes a submitted `gmsh_geo_mesh`
   script; `su2` answers `400` for a missing `parameters.config` or `parameters.mesh` and solves a
   submitted `su2_config`; engines without an adapter still answer `501` with the same message.
-- **Remaining risk:** the UI still lists engines and offers run actions that send job types no
-  adapter implements (for example `transient_analysis` on `ngspice`), so those actions fail
-  visibly with `501` rather than silently lying. Twenty-one engines now have a real benchmarked
-  adapter and four execute submitted solver inputs, but engine-aware run actions in the UI are
-  not yet wired to them.
+- **Remaining risk:** twenty-one engines have a real benchmarked adapter and four execute
+  submitted solver inputs. `/api/engines` now publishes those four `job_contracts` (job type plus
+  the parameter names the adapter reads) and the engine manager builds its run actions from them:
+  **Run Job** is enabled only for `ngspice`, `calculix`, `gmsh` and `su2`, and opens a submission
+  form pre-filled with the input the adapter's tests run, so a studio action submits a job the
+  server actually executes and the console prints the solver's own log, warnings and digest. Run
+  actions on the other twenty engines are disabled and name the reason; a request that bypasses
+  the UI still receives `501`. The form is not yet pre-filled from the active document — the
+  caller edits the example text rather than the studio exporting the model into the deck.
 
 ### PR-002 (P1) — Workflows auto-approved sensitive actions by default
 

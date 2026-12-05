@@ -4081,6 +4081,41 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
     assert!(ids.contains(&"su2"));
     assert!(ids.contains(&"epanet"));
 
+    // Only engines whose adapter accepts a submitted job advertise a contract, and every contract
+    // names the parameters that carry the program text. A client can therefore build a submission
+    // from the registry alone, and cannot mistake an engine without an adapter for a runnable one.
+    let contracts = data["job_contracts"].as_array().ok_or("job_contracts")?;
+    let mut contracted: Vec<&str> = contracts
+        .iter()
+        .filter_map(|contract| contract["engine_id"].as_str())
+        .collect();
+    contracted.sort_unstable();
+    assert_eq!(
+        contracted,
+        ["calculix", "gmsh", "ngspice", "su2"],
+        "job contracts: {contracts:?}"
+    );
+    for contract in contracts {
+        let engine = contract["engine_id"].as_str().unwrap_or_default();
+        assert!(ids.contains(&engine), "{engine} is not in the registry");
+        assert!(
+            contract["job_type"]
+                .as_str()
+                .is_some_and(|job_type| !job_type.is_empty()),
+            "{engine} must name the job type it runs"
+        );
+        let parameters = contract["parameters"].as_array().ok_or("parameters")?;
+        assert!(
+            parameters.iter().all(|parameter| parameter["name"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty())),
+            "{engine} must name every parameter it reads"
+        );
+        // A deck or script is one file; SU2 additionally names the mesh it solves on.
+        let expected = if engine == "su2" { 2 } else { 1 };
+        assert_eq!(parameters.len(), expected, "{engine} parameter count");
+    }
+
     // 2. POST /api/engines/health (valid)
     let health_resp = post(addr, "/api/engines/health", r#"{"engine_id": "calculix"}"#)?;
     assert_eq!(health_resp.status, 200);
@@ -4174,7 +4209,20 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         let completed = json(&completed)?;
         assert_eq!(completed["engine_id"], "ngspice");
         assert_eq!(completed["status"], "completed");
+        assert_eq!(completed["job_type"], "spice_netlist");
         assert_eq!(completed["metrics"]["exit_code"], 0);
+        // The solver's log is lifted to the top of the response and the warnings stay warnings.
+        assert_eq!(
+            completed["warnings"].as_array().map(Vec::len),
+            Some(0),
+            "a clean run reports no warnings"
+        );
+        let lifted = completed["solver_log"].as_str().ok_or("solver_log")?;
+        assert_eq!(
+            Some(lifted),
+            completed["metrics"]["log"].as_str(),
+            "solver_log must be the solver's own log"
+        );
         let log = completed["metrics"]["log"].as_str().ok_or("log")?;
         assert!(
             log.contains("5.000000e+00") || log.contains("5.00000e+00"),

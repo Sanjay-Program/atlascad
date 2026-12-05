@@ -2470,31 +2470,33 @@
               <span id="rvScalarLabel">Von Mises Stress</span>
               <span id="rvScalarUnit">[MPa]</span>
             </div>
-            <div class="rv-colorbar">
+            <div class="rv-colorbar" id="rvColorbar" hidden>
               <div class="rv-colorbar-gradient"></div>
               <div class="rv-colorbar-labels">
-                <span id="rvValMin">0.00</span>
-                <span id="rvValMid">48.25</span>
-                <span id="rvValMax">96.50</span>
+                <span id="rvValMin">—</span>
+                <span id="rvValMid">—</span>
+                <span id="rvValMax">—</span>
               </div>
             </div>
           </div>
-          <div class="rv-metrics-grid">
+          <!-- Every slot below is filled from the solver's reported output; a quantity the run did
+               not report reads "—" rather than a plausible-looking number. -->
+          <div class="rv-metrics-grid" id="rvMetricsGrid">
             <div class="rv-metric-item">
-              <span class="rv-m-label">Peak Value</span>
-              <span class="rv-m-val" id="rvMetricPeak">96.50 MPa</span>
+              <span class="rv-m-label" id="rvMetricLabel0">Reported</span>
+              <span class="rv-m-val" id="rvMetricValue0">—</span>
             </div>
             <div class="rv-metric-item">
-              <span class="rv-m-label">Mean Value</span>
-              <span class="rv-m-val" id="rvMetricMean">32.14 MPa</span>
+              <span class="rv-m-label" id="rvMetricLabel1">Reported</span>
+              <span class="rv-m-val" id="rvMetricValue1">—</span>
             </div>
             <div class="rv-metric-item">
-              <span class="rv-m-label">Safety Factor</span>
-              <span class="rv-m-val" id="rvMetricSafety">2.59</span>
+              <span class="rv-m-label" id="rvMetricLabel2">Reported</span>
+              <span class="rv-m-val" id="rvMetricValue2">—</span>
             </div>
             <div class="rv-metric-item">
-              <span class="rv-m-label">DoF / Nodes</span>
-              <span class="rv-m-val" id="rvMetricDof">4,820</span>
+              <span class="rv-m-label" id="rvMetricLabel3">Reported</span>
+              <span class="rv-m-val" id="rvMetricValue3">—</span>
             </div>
           </div>
           <div class="rv-actions">
@@ -5223,6 +5225,18 @@ AISC 360 Structural Steel Code &amp; Rankine Earth Pressure verified.</pre>
             <!-- Dynamically populated from /api/engines -->
           </tbody>
         </table>
+      </div>
+      <div class="engine-job-composer" id="engineJobComposer" hidden role="group" aria-labelledby="engineJobComposerTitle">
+        <div class="engine-console-header">
+          <span class="console-title" id="engineJobComposerTitle">Submit a job</span>
+          <button type="button" class="link small" id="engineJobComposerCloseBtn">cancel</button>
+        </div>
+        <p class="engine-job-composer-hint" id="engineJobComposerHint"></p>
+        <div class="engine-job-composer-fields" id="engineJobComposerFields"></div>
+        <div class="engine-job-composer-actions">
+          <button type="button" class="button primary small" id="engineJobComposerSubmitBtn">Run job</button>
+          <span class="engine-job-composer-note">The engine runs exactly the text below; nothing is synthesized.</span>
+        </div>
       </div>
       <div class="engine-console-card">
         <div class="engine-console-header">

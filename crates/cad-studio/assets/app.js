@@ -8064,6 +8064,55 @@ ${gcodeSample}`;
     });
   }
 
+  // Units implied by the metric key an adapter reports; a key with no known suffix gets none
+  // rather than a guessed one.
+  function resultMetricUnit(key) {
+    const suffixes = [
+      ["_mm3", "mm³"], ["_mm2", "mm²"], ["_mm", "mm"], ["_mpa", "MPa"], ["_gpa", "GPa"],
+      ["_n", "N"], ["_ms", "ms"], ["_percent", "%"], ["_k", "K"], ["_v", "V"]
+    ];
+    const match = suffixes.find(([suffix]) => key.endsWith(suffix));
+    return match ? match[1] : "";
+  }
+
+  function resultMetricLabel(key) {
+    return key.replace(/_/g, " ").replace(/\b\w/g, letter => letter.toUpperCase());
+  }
+
+  function formatResultValue(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) return String(value);
+    if (Number.isInteger(value)) return value.toLocaleString();
+    if (value !== 0 && Math.abs(value) < 1e-3) return value.toExponential(3);
+    return Number(value.toPrecision(5)).toString();
+  }
+
+  // Quantities a solver actually reports come first, then any other numeric output. Nothing is
+  // derived from another metric: a value the run did not report is not shown at all.
+  const RESULT_METRIC_ORDER = [
+    "max_displacement_mm", "max_axial_displacement_mm", "mean_loaded_displacement_mm",
+    "max_von_mises_mpa", "min_von_mises_mpa", "safety_factor", "equilibrium_error_percent",
+    "volume_error_percent", "accuracy_score", "nodes", "elements", "tetrahedra",
+    "history_rows", "exit_code", "mesh_bytes", "netlist_bytes", "deck_bytes", "config_bytes",
+    "applied_force_n", "reaction_force_n", "pressure_mpa", "loaded_area_mm2",
+    "mesh_volume_mm3", "document_volume_mm3", "elapsed_ms"
+  ];
+
+  function reportedResultMetrics(metrics) {
+    const rank = key => {
+      const index = RESULT_METRIC_ORDER.indexOf(key);
+      return index === -1 ? RESULT_METRIC_ORDER.length : index;
+    };
+    return Object.keys(metrics || {})
+      .filter(key => typeof metrics[key] === "number" && Number.isFinite(metrics[key]))
+      .sort((a, b) => rank(a) - rank(b))
+      .map(key => ({
+        key,
+        value: metrics[key],
+        label: resultMetricLabel(key),
+        unit: resultMetricUnit(key)
+      }));
+  }
+
   function showResultViewerHud(result) {
     const hud = byId("resultViewerHud");
     if (!hud) return;
@@ -8079,41 +8128,40 @@ ${gcodeSample}`;
     if (timeTag) timeTag.textContent = `${result.execution_time_ms || 0} ms`;
 
     const metrics = result.metrics || {};
-    const scalarKeys = Object.keys(metrics);
-    const primaryKey = scalarKeys[0] || "Value";
-    const primaryVal = typeof metrics[primaryKey] === "number" ? metrics[primaryKey] : 0;
+    const reported = reportedResultMetrics(metrics);
+    const primary = reported[0] || null;
 
     const scalarLabel = byId("rvScalarLabel");
-    if (scalarLabel) scalarLabel.textContent = primaryKey.replace(/_/g, " ").replace(/\b\w/g, l => l.toUpperCase());
-
-    const unit = primaryKey.includes("stress") ? "[MPa]" :
-                 primaryKey.includes("displacement") ? "[mm]" :
-                 primaryKey.includes("temperature") ? "[K]" :
-                 primaryKey.includes("voltage") ? "[V]" :
-                 primaryKey.includes("pressure") ? "[kPa]" :
-                 primaryKey.includes("velocity") ? "[m/s]" :
-                 primaryKey.includes("lift") || primaryKey.includes("drag") ? "[coeff]" : "[units]";
+    if (scalarLabel) scalarLabel.textContent = primary ? primary.label : "No scalar reported";
     const scalarUnit = byId("rvScalarUnit");
-    if (scalarUnit) scalarUnit.textContent = unit;
+    if (scalarUnit) scalarUnit.textContent = primary && primary.unit ? `[${primary.unit}]` : "";
 
-    const minVal = (primaryVal * 0.1).toFixed(2);
-    const midVal = (primaryVal * 0.55).toFixed(2);
-    const maxVal = (primaryVal * 1.0).toFixed(2);
-    const valMin = byId("rvValMin");
-    if (valMin) valMin.textContent = minVal;
-    const valMid = byId("rvValMid");
-    if (valMid) valMid.textContent = midVal;
-    const valMax = byId("rvValMax");
-    if (valMax) valMax.textContent = maxVal;
+    // A colour range is only drawn when the result carries one. Engines that report a single
+    // value per quantity are shown without a gradient, and no interpolation is invented.
+    const range = metrics.color_range || metrics.scalar_range;
+    const colorbar = byId("rvColorbar");
+    const hasRange = range && [range.min, range.mid, range.max].every(v => typeof v === "number");
+    if (colorbar) colorbar.hidden = !hasRange;
+    if (hasRange) {
+      const valMin = byId("rvValMin");
+      if (valMin) valMin.textContent = formatResultValue(range.min);
+      const valMid = byId("rvValMid");
+      if (valMid) valMid.textContent = formatResultValue(range.mid);
+      const valMax = byId("rvValMax");
+      if (valMax) valMax.textContent = formatResultValue(range.max);
+    }
 
-    const metricPeak = byId("rvMetricPeak");
-    if (metricPeak) metricPeak.textContent = `${(primaryVal).toFixed(2)} ${unit.replace(/[\[\]]/g, '')}`;
-    const metricMean = byId("rvMetricMean");
-    if (metricMean) metricMean.textContent = `${(primaryVal * 0.42).toFixed(2)} ${unit.replace(/[\[\]]/g, '')}`;
-    const metricSafety = byId("rvMetricSafety");
-    if (metricSafety) metricSafety.textContent = typeof metrics.safety_factor === "number" ? metrics.safety_factor.toFixed(2) : "2.45";
-    const metricDof = byId("rvMetricDof");
-    if (metricDof) metricDof.textContent = metrics.dof ? Number(metrics.dof).toLocaleString() : (metrics.nodes ? Number(metrics.nodes).toLocaleString() : "4,820");
+    for (let slot = 0; slot < 4; slot += 1) {
+      const metric = reported[slot];
+      const label = byId(`rvMetricLabel${slot}`);
+      if (label) label.textContent = metric ? metric.label : "Not reported";
+      const value = byId(`rvMetricValue${slot}`);
+      if (value) {
+        value.textContent = metric
+          ? `${formatResultValue(metric.value)}${metric.unit ? ` ${metric.unit}` : ""}`
+          : "—";
+      }
+    }
 
     hud.hidden = false;
     checkDependencyGraph();
@@ -8147,33 +8195,41 @@ ${gcodeSample}`;
     }
   }
 
+  const STALE_NODE_JOBS = {
+    "fea-structural": { engine_id: "calculix", job_type: "static_fea" },
+    "cfd-aerodynamics": { engine_id: "openfoam", job_type: "incompressible_ras" },
+    "cam-toolpaths": { engine_id: "opencam", job_type: "adaptive_clearing" }
+  };
+
   async function recomputeStaleSolvers() {
     const btn = byId("rvRecomputeBtn");
     if (btn) btn.disabled = true;
+    let recomputed = 0;
+    const failures = [];
     try {
       toast("Recomputing stale engineering analyses...");
       const planRes = await api("/api/graph/plan");
       const plan = planRes.plan || [];
       for (const nodeId of plan) {
-        if (nodeId === "cad-geometry") continue;
-        if (nodeId === "fea-structural") {
+        const submission = STALE_NODE_JOBS[nodeId];
+        if (!submission) continue;
+        try {
           await api("/api/engines/run", {
             method: "POST",
-            body: { engine_id: "calculix", job_type: "static_fea" }
+            body: JSON.stringify(submission)
           });
-        } else if (nodeId === "cfd-aerodynamics") {
-          await api("/api/engines/run", {
-            method: "POST",
-            body: { engine_id: "openfoam", job_type: "incompressible_ras" }
-          });
-        } else if (nodeId === "cam-toolpaths") {
-          await api("/api/engines/run", {
-            method: "POST",
-            body: { engine_id: "opencam", job_type: "adaptive_clearing" }
-          });
+          recomputed += 1;
+        } catch (err) {
+          // An engine without a job adapter refuses with 501; that node stays stale and the
+          // caller is told which one, rather than the whole sweep reporting success.
+          failures.push(`${nodeId} (${submission.engine_id}): ${err.message}`);
         }
       }
-      toast("All stale engineering analyses recomputed");
+      if (failures.length === 0) {
+        toast(recomputed > 0 ? `Recomputed ${recomputed} stale analyses` : "No stale analyses needed recomputing");
+      } else {
+        toast(`Recomputed ${recomputed} of ${recomputed + failures.length} stale nodes; ${failures.length} could not run: ${failures.join("; ")}`, true);
+      }
       await checkDependencyGraph();
     } catch (err) {
       toast(`Recompute error: ${err.message}`, true);
@@ -8212,12 +8268,19 @@ ${gcodeSample}`;
       openEngineManagerModal();
       const consoleLog = byId("engineConsoleLog");
       if (consoleLog && activeResultData) {
+        const warnings = activeResultData.warnings || [];
+        const solverLog = activeResultData.solver_log
+          || (activeResultData.metrics && activeResultData.metrics.log)
+          || "";
         consoleLog.textContent = `=== JOB RESULT [${activeResultData.engine_id}] ===\n` +
           `Status: ${activeResultData.status}\n` +
+          `Job type: ${activeResultData.job_type || "(not reported)"}\n` +
           `Execution Time: ${activeResultData.execution_time_ms} ms\n` +
+          `Provenance: ${activeResultData.provenance_hash || "(none)"}\n` +
           `Discipline: ${activeResultData.discipline}\n\n` +
           `Metrics:\n${JSON.stringify(activeResultData.metrics, null, 2)}\n\n` +
-          `Logs:\n${(activeResultData.logs || []).join("\n")}`;
+          `Warnings:\n${warnings.length ? warnings.map(w => `  - ${w}`).join("\n") : "  none"}\n\n` +
+          `Solver log:\n${solverLog || "(none)"}`;
       }
     });
   }
@@ -8235,6 +8298,9 @@ ${gcodeSample}`;
   }
 
   let cachedDiscovery = null;
+  // Engine id -> the job type and parameters its adapter accepts, from `/api/engines`. An engine
+  // without an entry here has no execution adapter and refuses every job type.
+  let cachedJobContracts = new Map();
 
   async function loadEnginesTable() {
     const tbody = byId("engineTableBody");
@@ -8244,6 +8310,7 @@ ${gcodeSample}`;
       if (!cachedEngines || cachedEngines.length === 0) {
         const res = await api("/api/engines");
         cachedEngines = res.engines || [];
+        cachedJobContracts = new Map((res.job_contracts || []).map(contract => [contract.engine_id, contract]));
       }
       try {
         const discRes = await api("/api/engines/discovery");
@@ -8348,11 +8415,17 @@ ${gcodeSample}`;
       btnTest.title = `Health check for ${eng.name}`;
       btnTest.addEventListener("click", () => testEngineHealth(eng.id));
 
+      const contract = cachedJobContracts.get(eng.id);
       const btnRun = document.createElement("button");
       btnRun.className = "button small";
-      btnRun.textContent = "Run";
-      btnRun.title = `Execute standard solve with ${eng.name}`;
-      btnRun.addEventListener("click", () => runDisciplineEngine(eng.id));
+      btnRun.textContent = contract ? "Run Job" : "Run";
+      btnRun.disabled = !contract;
+      btnRun.title = contract
+        ? `Submit a ${contract.job_type} job to ${eng.name}`
+        : `${eng.name} has no execution adapter: every job type is refused and no result is reported`;
+      btnRun.addEventListener("click", () => {
+        if (contract) openEngineJobComposer(eng.id);
+      });
 
       tdActions.append(btnGuide, btnBench, btnTest, btnRun);
       tr.append(tdName, tdDisc, tdTier, tdVer, tdStatus, tdActions);
@@ -8446,6 +8519,17 @@ ${gcodeSample}`;
   }
 
   async function runDisciplineEngine(engineId, jobType = "solve", parameters = {}) {
+    const contract = cachedJobContracts.get(engineId);
+    if (contract) {
+      const missing = contract.parameters.filter(p => typeof parameters[p.name] !== "string");
+      if (jobType !== contract.job_type || missing.length > 0) {
+        // The adapter runs exactly one job type from program text. Collect that text instead of
+        // submitting a job type the server would refuse.
+        openEngineJobComposer(engineId);
+        return;
+      }
+    }
+
     const consoleLog = byId("engineConsoleLog");
     if (consoleLog) {
       consoleLog.textContent = `[SOLVER JOB] Submitting job to engine '${engineId}' (${jobType})…\n`;
@@ -8465,9 +8549,14 @@ ${gcodeSample}`;
 
       setStatus("Ready", "");
       if (consoleLog) {
-        consoleLog.textContent += `Completed in ${res.execution_time_ms} ms!\nStatus: ${res.status}\n` +
-          `Metrics:\n${JSON.stringify(res.metrics, null, 2)}\n` +
-          `Logs:\n${(res.logs || []).join("\n")}\n`;
+        const warnings = res.warnings || [];
+        consoleLog.textContent += `Completed in ${res.execution_time_ms} ms\n` +
+          `Status: ${res.status}\n` +
+          `Job type: ${res.job_type || jobType}\n` +
+          `Provenance: ${res.provenance_hash || "(none)"}\n` +
+          `Warnings:\n${warnings.length ? warnings.map(w => `  - ${w}`).join("\n") : "  none"}\n` +
+          `Solver log:\n${res.solver_log || "(none)"}\n` +
+          `Metrics:\n${JSON.stringify(res.metrics, null, 2)}\n`;
       }
       toast(`Engine '${engineId}' completed in ${res.execution_time_ms} ms`);
       showResultViewerHud(res);
@@ -8475,10 +8564,100 @@ ${gcodeSample}`;
     } catch (err) {
       setStatus("Error", "error");
       if (consoleLog) {
-        consoleLog.textContent += `Solver error: ${err.message}\n`;
+        consoleLog.textContent += `Solver refused or failed: ${err.message}\n`;
       }
       toast(`Solver failed: ${err.message}`, true);
     }
+  }
+
+  // Example inputs are the decks the adapters' own tests run, so a submission from the studio is
+  // the same kind of program a verified run uses. A caller can replace every line.
+  const JOB_INPUT_SAMPLES = {
+    spice_netlist: {
+      netlist: "* AtlasCAD divider\nV1 in 0 DC 10\nR1 in out 1k\nR2 out 0 1k\n.op\n.print op v(out)\n.end\n"
+    },
+    calculix_input_deck: {
+      input_deck: "*HEADING\nAtlasCAD cube\n*NODE, NSET=NALL\n1,0,0,0\n2,10,0,0\n3,10,10,0\n4,0,10,0\n" +
+        "5,0,0,10\n6,10,0,10\n7,10,10,10\n8,0,10,10\n*ELEMENT, TYPE=C3D8, ELSET=EALL\n1,1,2,3,4,5,6,7,8\n" +
+        "*NSET, NSET=FIXED\n1,2,3,4\n*NSET, NSET=TIP\n5,6,7,8\n*BOUNDARY\nFIXED,1,3,0.0\n" +
+        "*MATERIAL, NAME=STEEL\n*ELASTIC\n210000.,0.3\n*SOLID SECTION, ELSET=EALL, MATERIAL=STEEL\n1.0\n" +
+        "*STEP\n*STATIC\n*CLOAD\nTIP,1,25.0\n*NODE PRINT, NSET=NALL\nU\n*END STEP\n"
+    },
+    gmsh_geo_mesh: {
+      geo: "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 10, 10, 10};\n" +
+        "Mesh.CharacteristicLengthMax = 4;\nMesh 3;\n"
+    },
+    su2_config: {
+      config: "SOLVER= EULER\nMATH_PROBLEM= DIRECT\nKIND_TURB_MODEL= NONE\nRESTART_SOL= NO\n" +
+        "REF_DIMENSIONALIZATION= DIMENSIONAL\nGAMMA_VALUE= 1.4\nGAS_CONSTANT= 287.058\n" +
+        "MACH_NUMBER= 0.5\nAOA= 0.0\nSIDESLIP_ANGLE= 0.0\nFREESTREAM_PRESSURE= 101325.0\n" +
+        "FREESTREAM_TEMPERATURE= 288.15\nFREESTREAM_TEMPERATURE_VE= 288.15\n" +
+        "MARKER_EULER= ( wall )\nMARKER_FAR= ( far, inlet, outlet )\nMARKER_MONITORING= ( wall )\n" +
+        "CONV_NUM_METHOD_FLOW= ROE\nCFL_NUMBER= 5.0\nITER= 5\nMESH_FILENAME= mesh.su2\n" +
+        "MESH_FORMAT= SU2\nCONV_FILENAME= history\nOUTPUT_FILES= (RESTART_ASCII, SURFACE_CSV)\n",
+      mesh: "NDIME= 2\nNPOIN= 6\n0.0 0.0 0\n1.0 0.0 1\n1.0 1.0 2\n0.0 1.0 3\n0.5 0.5 4\n0.5 0.0 5\n" +
+        "NELEM= 4\n5 0 5 1 0\n5 5 2 1 1\n5 2 3 4 2\n5 0 4 3 3\nNMARK= 4\n" +
+        "MARKER_TAG= inlet\nMARKER_ELEM= 1\n3 0 3\nMARKER_TAG= outlet\nMARKER_ELEM= 1\n3 1 2\n" +
+        "MARKER_TAG= wall\nMARKER_ELEM= 2\n3 0 1\n3 2 3\nMARKER_TAG= far\nMARKER_ELEM= 1\n3 4 2\n"
+    }
+  };
+
+  let activeJobComposer = null;
+
+  function closeEngineJobComposer() {
+    activeJobComposer = null;
+    const panel = byId("engineJobComposer");
+    if (panel) panel.hidden = true;
+  }
+
+  function openEngineJobComposer(engineId) {
+    const contract = cachedJobContracts.get(engineId);
+    const panel = byId("engineJobComposer");
+    if (!panel) return;
+    if (!contract) {
+      toast(`No execution adapter is installed for '${engineId}': it refuses every job type and reports no result.`, true);
+      return;
+    }
+    activeJobComposer = { engineId, contract };
+    const title = byId("engineJobComposerTitle");
+    if (title) title.textContent = `Submit ${contract.job_type} to ${engineId}`;
+    const hint = byId("engineJobComposerHint");
+    if (hint) {
+      const names = contract.parameters.map(p => p.name).join(" and ");
+      hint.textContent = `Job type '${contract.job_type}' runs the text in ${names}. The example is the input the adapter is tested with; replace it with your own.`;
+    }
+    const fields = byId("engineJobComposerFields");
+    if (fields) {
+      fields.innerHTML = "";
+      const samples = JOB_INPUT_SAMPLES[contract.job_type] || {};
+      for (const parameter of contract.parameters) {
+        const wrapper = document.createElement("div");
+        const label = document.createElement("label");
+        const fieldId = `engineJobField_${parameter.name}`;
+        label.setAttribute("for", fieldId);
+        label.textContent = `${parameter.name} — ${parameter.label}`;
+        const textarea = document.createElement("textarea");
+        textarea.id = fieldId;
+        textarea.dataset.parameter = parameter.name;
+        textarea.spellcheck = false;
+        textarea.value = samples[parameter.name] || "";
+        wrapper.append(label, textarea);
+        fields.appendChild(wrapper);
+      }
+    }
+    panel.hidden = false;
+    fields?.querySelector("textarea")?.focus();
+  }
+
+  function submitEngineJobComposer() {
+    if (!activeJobComposer) return;
+    const { engineId, contract } = activeJobComposer;
+    const parameters = {};
+    for (const parameter of contract.parameters) {
+      const field = byId(`engineJobField_${parameter.name}`);
+      parameters[parameter.name] = field ? field.value : "";
+    }
+    runDisciplineEngine(engineId, contract.job_type, parameters);
   }
 
   function setupEngineManagerModal() {
@@ -8493,6 +8672,12 @@ ${gcodeSample}`;
       const consoleLog = byId("engineConsoleLog");
       if (consoleLog) consoleLog.textContent = "Console cleared. Ready for next command.";
     });
+
+    byId("engineJobComposerCloseBtn")?.addEventListener("click", closeEngineJobComposer);
+    byId("engineJobComposerSubmitBtn")?.addEventListener("click", submitEngineJobComposer);
+    // A closed console should not leave a submission form open behind it.
+    byId("engineManagerCloseBtn")?.addEventListener("click", closeEngineJobComposer);
+    byId("engineManagerBackdrop")?.addEventListener("click", closeEngineJobComposer);
 
     byId("engineCheckAllHealthBtn")?.addEventListener("click", async () => {
       toast("Checking health of all 24 engines…");

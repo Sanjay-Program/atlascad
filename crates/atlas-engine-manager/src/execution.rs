@@ -56,6 +56,69 @@ impl std::fmt::Display for ExecutionError {
 
 impl std::error::Error for ExecutionError {}
 
+/// One parameter a job type requires from the caller, with the name it is submitted under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct JobParameter {
+    /// Key inside the request's `parameters` object.
+    pub name: &'static str,
+    /// What the parameter carries, for a client building a submission form.
+    pub label: &'static str,
+}
+
+/// What an engine's adapter accepts: the job type and the parameters that carry the input text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct JobContract {
+    pub job_type: &'static str,
+    pub parameters: &'static [JobParameter],
+}
+
+const SPICE_DECK_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "netlist",
+    label: "SPICE deck",
+}];
+const CALCULIX_DECK_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "input_deck",
+    label: "CalculiX input deck",
+}];
+const GMSH_SCRIPT_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "geo",
+    label: "Gmsh `.geo` script",
+}];
+const SU2_CASE_PARAMETERS: &[JobParameter] = &[
+    JobParameter {
+        name: "config",
+        label: "SU2 `.cfg` configuration",
+    },
+    JobParameter {
+        name: "mesh",
+        label: "Mesh the configuration names, in SU2 ASCII format",
+    },
+];
+
+/// The job an engine's adapter accepts, `None` when it has no job adapter.
+#[must_use]
+pub fn contract(engine_id: &str) -> Option<JobContract> {
+    match engine_id {
+        "ngspice" => Some(JobContract {
+            job_type: NGSPICE_JOB_TYPE,
+            parameters: SPICE_DECK_PARAMETER,
+        }),
+        "calculix" => Some(JobContract {
+            job_type: CALCULIX_JOB_TYPE,
+            parameters: CALCULIX_DECK_PARAMETER,
+        }),
+        "gmsh" => Some(JobContract {
+            job_type: GMSH_JOB_TYPE,
+            parameters: GMSH_SCRIPT_PARAMETER,
+        }),
+        "su2" => Some(JobContract {
+            job_type: SU2_JOB_TYPE,
+            parameters: SU2_CASE_PARAMETERS,
+        }),
+        _ => None,
+    }
+}
+
 /// Job types an engine can run through this module, empty when it has no job adapter.
 #[must_use]
 pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
@@ -517,6 +580,40 @@ mod tests {
             parameters,
             timeout_seconds: 60,
         }
+    }
+
+    #[test]
+    fn every_adapter_states_one_job_type_and_the_parameters_it_needs() -> Result<(), String> {
+        for engine_id in ["ngspice", "calculix", "gmsh", "su2"] {
+            let contract = contract(engine_id)
+                .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
+            assert_eq!(
+                supported_job_types(engine_id),
+                [contract.job_type],
+                "{engine_id}: the contract and the supported list must name the same job type"
+            );
+            assert!(
+                !contract.parameters.is_empty(),
+                "{engine_id}: a job that takes no input cannot be submitted"
+            );
+            for parameter in contract.parameters {
+                assert!(
+                    !parameter.name.is_empty() && !parameter.label.is_empty(),
+                    "{engine_id}: a parameter must name and describe itself"
+                );
+            }
+        }
+        // The two decks and the script are single-file jobs; only SU2 names a second file.
+        assert_eq!(contract("ngspice").map(|c| c.parameters.len()), Some(1));
+        assert_eq!(contract("calculix").map(|c| c.parameters.len()), Some(1));
+        assert_eq!(contract("gmsh").map(|c| c.parameters.len()), Some(1));
+        assert_eq!(contract("su2").map(|c| c.parameters.len()), Some(2));
+        assert!(contract("openfoam").is_none());
+        assert!(
+            supported_job_types("openfoam").is_empty(),
+            "an engine without an adapter must not advertise a job type"
+        );
+        Ok(())
     }
 
     #[test]
