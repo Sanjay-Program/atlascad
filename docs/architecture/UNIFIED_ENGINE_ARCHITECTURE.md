@@ -55,6 +55,7 @@ always means "run this input", which is exactly what running the solver by hand 
 | `ngspice` | `spice_netlist` | `parameters.netlist` | `ngspice -b` on the submitted deck |
 | `calculix` | `calculix_input_deck` | `parameters.input_deck` | `ccx` on the submitted `.inp` |
 | `gmsh` | `gmsh_geo_mesh` | `parameters.geo` | `gmsh -nt 1 -3 -format msh2` on the submitted `.geo` |
+| `su2` | `su2_config` | `parameters.config` + `parameters.mesh` | `SU2_CFD job.cfg`, mesh written under the configuration's `MESH_FILENAME` |
 
 Every other engine or job type returns `ExecutionError::Unsupported` (HTTP `501`) naming the
 supported types; a malformed request returns `Invalid` (`400`); a solver that runs and rejects the

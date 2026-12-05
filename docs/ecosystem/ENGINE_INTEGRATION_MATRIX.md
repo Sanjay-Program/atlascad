@@ -7,8 +7,8 @@
 > ADAPTER` (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET,
 > IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim, OpenFOAM, SU2, EnergyPlus, OpenVSP,
 > KiCad, DWSIM) or `NO ADAPTER`. `ngspice` also executes submitted `spice_netlist` decks,
-> `calculix` submitted `calculix_input_deck` decks and `gmsh` submitted `gmsh_geo_mesh` scripts
-> through `/api/engines/run`. See
+> `calculix` submitted `calculix_input_deck` decks, `gmsh` submitted `gmsh_geo_mesh` scripts and
+> `su2` submitted `su2_config` configurations through `/api/engines/run`. See
 > [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
@@ -26,7 +26,7 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **Gmsh** | Multiphysics Mesh | 2D/3D Delaunay, frontal tetrahedral mesh generation | Process-Isolated Subprocess | STEP, GEO, STL | MSH, VTK, INP | 4 Cores, 8 GB | **BENCHMARK ADAPTER + JOB EXECUTION** (`gmsh_geo_mesh`) |
 | **CalculiX (`ccx`)** | Structural FEA | Non-linear static, dynamic contact, cyclic plasticity | Process-Isolated Subprocess | CalculiX `.inp` | FRD, DAT, VTK | 8 Cores, 16 GB | **BENCHMARK ADAPTER + job execution** (`calculix_input_deck`) |
 | **OpenFOAM** | Fluid Dynamics (CFD)| Incompressible/compressible Navier-Stokes, k-epsilon turbulence | Process-Isolated Subprocess | BlockMesh/SnappyHexMesh Case | OpenFOAM field data, VTK | Multi-core MPI | **BENCHMARK ADAPTER** |
-| **SU2** | Aerodynamics | Transonic airfoil analysis, Euler/RANS, lift/drag polar | Process-Isolated Subprocess | `.su2` mesh, `.cfg` config | Surface CSV, Flow VTU | Multi-core | **BENCHMARK ADAPTER** (Mach 2 ramp) |
+| **SU2** | Aerodynamics | Transonic airfoil analysis, Euler/RANS, lift/drag polar | Process-Isolated Subprocess | `.su2` mesh, `.cfg` config | Surface CSV, Flow VTU | Multi-core | **BENCHMARK ADAPTER + JOB EXECUTION** (Mach 2 ramp; `su2_config`) |
 | **IfcOpenShell** | Architecture & BIM | IFC2x3 / IFC4 OpenBIM parsing, geometric decomposition | Process-Isolated / C ABI | `.ifc`, `.ifcxml` | Wavefront OBJ, glTF, JSON | 4 GB RAM | **BENCHMARK ADAPTER** |
 | **OpenSees** | Civil & Structural | Non-linear frame analysis, seismic response spectra | Process-Isolated CLI | OpenSees Tcl / Python script | Displacement time-history | 2 Cores | **BENCHMARK ADAPTER** |
 | **EnergyPlus** | Building Physics | Whole-building annual energy consumption, HVAC thermal | Process-Isolated CLI | EnergyPlus epJSON/IDF | CSV, SQL results | Single-thread | **BENCHMARK ADAPTER** (steady-state zone load) |

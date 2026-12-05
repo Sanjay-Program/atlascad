@@ -4300,6 +4300,56 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         assert!(message.contains("gmsh rejected"), "{message}");
     }
 
+    // 16. SU2 takes a configuration plus the mesh it names. A configuration that never names its
+    // mesh is the caller's mistake, refused before the solver runs.
+    let nameless = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "su2", "job_type": "su2_config", "parameters": {"config": "SOLVER= EULER\n", "mesh": "NDIME= 2\n"}}"#,
+    )?;
+    assert_eq!(nameless.status, 400);
+    let nameless = json(&nameless)?;
+    assert_eq!(nameless["error"]["kind"], "bad_request");
+
+    if atlas_engine_manager::su2::discover_executable().is_some() {
+        // 17. A submitted configuration really solves: the response carries SU2's own exit code and
+        // the iteration count it wrote to history.csv.
+        let request_body = serde_json::json!({
+            "engine_id": "su2",
+            "job_type": "su2_config",
+            "parameters": {
+                "config": "SOLVER= EULER\nMATH_PROBLEM= DIRECT\nKIND_TURB_MODEL= NONE\nRESTART_SOL= NO\nREF_DIMENSIONALIZATION= DIMENSIONAL\nGAMMA_VALUE= 1.4\nGAS_CONSTANT= 287.058\nMACH_NUMBER= 0.5\nAOA= 0.0\nSIDESLIP_ANGLE= 0.0\nFREESTREAM_PRESSURE= 101325.0\nFREESTREAM_TEMPERATURE= 288.15\nFREESTREAM_TEMPERATURE_VE= 288.15\nMARKER_EULER= ( wall )\nMARKER_FAR= ( far, inlet, outlet )\nMARKER_MONITORING= ( wall )\nCONV_NUM_METHOD_FLOW= ROE\nCFL_NUMBER= 5.0\nITER= 5\nMESH_FILENAME= mesh.su2\nMESH_FORMAT= SU2\nCONV_FILENAME= history\nOUTPUT_FILES= (RESTART_ASCII, SURFACE_CSV)\n",
+                "mesh": "NDIME= 2\nNPOIN= 6\n0.0 0.0 0\n1.0 0.0 1\n1.0 1.0 2\n0.0 1.0 3\n0.5 0.5 4\n0.5 0.0 5\nNELEM= 4\n5 0 5 1 0\n5 5 2 1 1\n5 2 3 4 2\n5 0 4 3 3\nNMARK= 4\nMARKER_TAG= inlet\nMARKER_ELEM= 1\n3 0 3\nMARKER_TAG= outlet\nMARKER_ELEM= 1\n3 1 2\nMARKER_TAG= wall\nMARKER_ELEM= 2\n3 0 1\n3 2 3\nMARKER_TAG= far\nMARKER_ELEM= 1\n3 4 2\n"
+            }
+        });
+        let completed = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let body = String::from_utf8_lossy(&completed.body).into_owned();
+        assert_eq!(completed.status, 200, "{body}");
+        let completed = json(&completed)?;
+        assert_eq!(completed["engine_id"], "su2");
+        assert_eq!(completed["status"], "completed");
+        assert_eq!(completed["metrics"]["exit_code"], 0);
+        assert_eq!(completed["metrics"]["mesh_filename"], "mesh.su2");
+        assert!(
+            completed["metrics"]["history_rows"].as_u64().unwrap_or(0) >= 5,
+            "SU2 must report the iterations it recorded: {}",
+            completed["metrics"]
+        );
+        assert!(
+            completed["metrics"]["artifacts"]
+                .as_array()
+                .map(|artifacts| artifacts.iter().any(|a| a["name"] == "history.csv"))
+                .unwrap_or(false),
+            "history.csv must be listed as an artifact"
+        );
+        assert!(
+            completed["provenance_hash"]
+                .as_str()
+                .ok_or("provenance")?
+                .starts_with("fnv1a64-")
+        );
+    }
+
     Ok(())
 }
 

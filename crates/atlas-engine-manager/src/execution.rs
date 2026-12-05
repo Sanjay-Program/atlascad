@@ -6,15 +6,16 @@
 //! solver's own output and a digest over what was submitted and what came back.
 //!
 //! Only adapters with a genuinely general entry point are wired here. Today those are ngspice, whose
-//! batch mode takes a whole SPICE deck, CalculiX, whose batch mode takes a whole `*INP` deck, and
-//! Gmsh, whose batch mode takes a whole `.geo` script; all three take program text for the solver,
-//! so this endpoint executes what the caller writes, exactly like running `ngspice`, `ccx` or
-//! `gmsh` on the same file by hand. It is behind the same defences as
+//! batch mode takes a whole SPICE deck, CalculiX, whose batch mode takes a whole `*INP` deck, Gmsh,
+//! whose batch mode takes a whole `.geo` script, and SU2, whose batch mode takes a configuration plus
+//! the mesh it names; all four take program text for the solver, so this endpoint executes what the
+//! caller writes, exactly like running `ngspice`, `ccx`, `gmsh` or `SU2_CFD` on the same files by
+//! hand. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
-use crate::{calculix, gmsh, ngspice};
+use crate::{calculix, gmsh, ngspice, su2};
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -25,6 +26,8 @@ pub const NGSPICE_JOB_TYPE: &str = "spice_netlist";
 pub const CALCULIX_JOB_TYPE: &str = "calculix_input_deck";
 /// Job type that submits a Gmsh `.geo` script to `gmsh`.
 pub const GMSH_JOB_TYPE: &str = "gmsh_geo_mesh";
+/// Job type that submits an SU2 configuration and its mesh to `SU2_CFD`.
+pub const SU2_JOB_TYPE: &str = "su2_config";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -60,6 +63,7 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "ngspice" => &[NGSPICE_JOB_TYPE],
         "calculix" => &[CALCULIX_JOB_TYPE],
         "gmsh" => &[GMSH_JOB_TYPE],
+        "su2" => &[SU2_JOB_TYPE],
         _ => &[],
     }
 }
@@ -74,6 +78,7 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "ngspice" => execute_ngspice(req),
         "calculix" => execute_calculix(req),
         "gmsh" => execute_gmsh(req),
+        "su2" => execute_su2(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -359,6 +364,133 @@ fn execute_gmsh(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionErro
     })
 }
 
+/// Largest mesh accepted for a CFD job; a volume mesh is legitimately larger than a deck.
+pub const MAX_MESH_BYTES: usize = 4 * 1024 * 1024;
+
+fn execute_su2(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    match req.job_type.as_deref() {
+        None | Some(SU2_JOB_TYPE) => {}
+        Some(other) => {
+            return Err(ExecutionError::Unsupported(format!(
+                "`su2` has no job adapter for `{other}`: no solver was run; supported job types: {SU2_JOB_TYPE}"
+            )));
+        }
+    }
+    let config = req
+        .parameters
+        .get("config")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExecutionError::Invalid(
+                "parameters.config is required: the SU2 `.cfg` configuration to run, as a string"
+                    .to_string(),
+            )
+        })?;
+    if config.trim().is_empty() {
+        return Err(ExecutionError::Invalid(
+            "parameters.config is empty: there is no configuration to run".to_string(),
+        ));
+    }
+    if config.len() > MAX_NETLIST_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.config is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+            config.len()
+        )));
+    }
+    let mesh = req
+        .parameters
+        .get("mesh")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExecutionError::Invalid(
+                "parameters.mesh is required: the mesh text the configuration names, in SU2 ASCII \
+                 format"
+                    .to_string(),
+            )
+        })?;
+    if mesh.trim().is_empty() {
+        return Err(ExecutionError::Invalid(
+            "parameters.mesh is empty: there is no mesh to solve on".to_string(),
+        ));
+    }
+    if mesh.len() > MAX_MESH_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.mesh is {} bytes; the limit is {MAX_MESH_BYTES}",
+            mesh.len()
+        )));
+    }
+    // SU2 finds its mesh by the name the configuration gives, so the configuration has to name one
+    // and that name has to stay inside the job directory. Reaching for a path here would let a
+    // request write outside its own workdir.
+    let mesh_filename = su2::mesh_filename(config).ok_or_else(|| {
+        ExecutionError::Invalid(
+            "the configuration must set MESH_FILENAME to the submitted mesh's file name, for example \
+             `MESH_FILENAME= mesh.su2`"
+                .to_string(),
+        )
+    })?;
+    if !su2::is_local_filename(&mesh_filename) {
+        return Err(ExecutionError::Invalid(format!(
+            "the configuration's MESH_FILENAME `{mesh_filename}` is not a bare file name; it must \
+             stay inside the job directory"
+        )));
+    }
+
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = su2::run_config(config, mesh, &mesh_filename, timeout)
+        .map_err(ExecutionError::Unsupported)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+    if run.exit_code != Some(0) {
+        return Err(ExecutionError::SolverFailed(format!(
+            "SU2_CFD rejected the job with exit code {}: {}",
+            run.exit_code
+                .map_or_else(|| "signal".to_string(), |code| code.to_string()),
+            log.trim()
+        )));
+    }
+
+    let artifacts: Vec<Value> = run
+        .artifacts
+        .iter()
+        .map(|artifact| json!({ "name": artifact.name, "bytes": artifact.bytes }))
+        .collect();
+    let mut warnings = Vec::new();
+    if run.log.len() > MAX_LOG_BYTES {
+        warnings.push(format!(
+            "the solver log was {} bytes; only the last {MAX_LOG_BYTES} are returned",
+            run.log.len()
+        ));
+    }
+    if run.history_rows == 0 {
+        warnings.push(
+            "the run wrote no history.csv: the configuration asked SU2 for no convergence history"
+                .to_string(),
+        );
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": SU2_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "exit_code": run.exit_code,
+            "config_bytes": config.len(),
+            "mesh_bytes": mesh.len(),
+            "mesh_filename": run.mesh_filename,
+            "history_rows": run.history_rows,
+            "log": log,
+            "artifacts": artifacts,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 /// Last `limit` bytes of `text`, cut on a character boundary and marked when shortened.
 fn tail(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -563,6 +695,154 @@ mod tests {
             Err(ExecutionError::SolverFailed(message)) => {
                 assert!(message.contains("gmsh rejected"), "{message}");
                 assert!(message.contains("Unknown curve loop"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a solver failure, got {other:?}")),
+        }
+    }
+
+    /// The smallest SU2 case: a unit square split into four triangles, ten iterations.
+    const SU2_MESH: &str = "NDIME= 2\n\
+        NPOIN= 6\n\
+        0.0 0.0 0\n1.0 0.0 1\n1.0 1.0 2\n0.0 1.0 3\n0.5 0.5 4\n0.5 0.0 5\n\
+        NELEM= 4\n\
+        5 0 5 1 0\n5 5 2 1 1\n5 2 3 4 2\n5 0 4 3 3\n\
+        NMARK= 4\n\
+        MARKER_TAG= inlet\nMARKER_ELEM= 1\n3 0 3\n\
+        MARKER_TAG= outlet\nMARKER_ELEM= 1\n3 1 2\n\
+        MARKER_TAG= wall\nMARKER_ELEM= 2\n3 0 1\n3 2 3\n\
+        MARKER_TAG= far\nMARKER_ELEM= 1\n3 4 2\n";
+
+    fn su2_config() -> &'static str {
+        "SOLVER= EULER\n\
+         MATH_PROBLEM= DIRECT\n\
+         KIND_TURB_MODEL= NONE\n\
+         RESTART_SOL= NO\n\
+         REF_DIMENSIONALIZATION= DIMENSIONAL\n\
+         GAMMA_VALUE= 1.4\n\
+         GAS_CONSTANT= 287.058\n\
+         MACH_NUMBER= 0.5\n\
+         AOA= 0.0\n\
+         SIDESLIP_ANGLE= 0.0\n\
+         FREESTREAM_PRESSURE= 101325.0\n\
+         FREESTREAM_TEMPERATURE= 288.15\n\
+         FREESTREAM_TEMPERATURE_VE= 288.15\n\
+         MARKER_EULER= ( wall )\n\
+         MARKER_FAR= ( far, inlet, outlet )\n\
+         MARKER_MONITORING= ( wall )\n\
+         CONV_NUM_METHOD_FLOW= ROE\n\
+         CFL_NUMBER= 5.0\n\
+         ITER= 5\n\
+         MESH_FILENAME= mesh.su2\n\
+         MESH_FORMAT= SU2\n\
+         CONV_FILENAME= history\n\
+         OUTPUT_FILES= (RESTART_ASCII, SURFACE_CSV)\n"
+    }
+
+    #[test]
+    fn a_su2_request_without_a_configuration_or_mesh_is_refused() -> Result<(), String> {
+        // No configuration at all.
+        match execute(&request("su2", Some(SU2_JOB_TYPE), json!({}))) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("parameters.config"), "{message}");
+            }
+            other => return Err(format!("expected a missing config refusal, got {other:?}")),
+        }
+        // A configuration with no mesh to solve on.
+        match execute(&request(
+            "su2",
+            Some(SU2_JOB_TYPE),
+            json!({ "config": su2_config() }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("parameters.mesh"), "{message}");
+            }
+            other => return Err(format!("expected a missing mesh refusal, got {other:?}")),
+        }
+        // A configuration that never names its mesh.
+        match execute(&request(
+            "su2",
+            Some(SU2_JOB_TYPE),
+            json!({ "config": "SOLVER= EULER\n", "mesh": SU2_MESH }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("MESH_FILENAME"), "{message}");
+                Ok(())
+            }
+            other => Err(format!(
+                "expected a missing MESH_FILENAME refusal, got {other:?}"
+            )),
+        }
+    }
+
+    #[test]
+    fn a_su2_mesh_name_may_not_leave_the_job_directory() -> Result<(), String> {
+        let config =
+            su2_config().replace("MESH_FILENAME= mesh.su2", "MESH_FILENAME= ../escape.su2");
+        match execute(&request(
+            "su2",
+            Some(SU2_JOB_TYPE),
+            json!({ "config": config, "mesh": SU2_MESH }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("bare file name"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a path refusal, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_su2_configuration_runs_and_hashes_the_same_twice() -> Result<(), String> {
+        if su2::discover_executable().is_none() {
+            eprintln!("SKIP: SU2_CFD is not installed in this environment");
+            return Ok(());
+        }
+        let parameters = json!({ "config": su2_config(), "mesh": SU2_MESH });
+        let result = execute(&request("su2", Some(SU2_JOB_TYPE), parameters.clone()))
+            .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["exit_code"].as_u64(), Some(0));
+        assert_eq!(result.output["mesh_filename"], "mesh.su2");
+        assert!(
+            result.output["history_rows"].as_u64().unwrap_or(0) >= 5,
+            "history rows: {}",
+            result.output["history_rows"]
+        );
+        let names: Vec<&str> = result.output["artifacts"]
+            .as_array()
+            .map(|artifacts| {
+                artifacts
+                    .iter()
+                    .filter_map(|artifact| artifact["name"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(names.contains(&"history.csv"), "artifacts: {names:?}");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+
+        let again = execute(&request("su2", Some(SU2_JOB_TYPE), parameters))
+            .map_err(|error| error.to_string())?;
+        assert_eq!(again.provenance_hash, result.provenance_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn a_su2_configuration_the_solver_rejects_reports_its_exit_code() -> Result<(), String> {
+        if su2::discover_executable().is_none() {
+            eprintln!("SKIP: SU2_CFD is not installed in this environment");
+            return Ok(());
+        }
+        // Euler solvers only accept slip walls, which SU2 refuses before the first iteration.
+        let config = su2_config().replace("MARKER_EULER= ( wall )", "MARKER_HEATFLUX= ( wall )");
+        match execute(&request(
+            "su2",
+            Some(SU2_JOB_TYPE),
+            json!({ "config": config, "mesh": SU2_MESH }),
+        )) {
+            Err(ExecutionError::SolverFailed(message)) => {
+                assert!(message.contains("SU2_CFD rejected"), "{message}");
+                assert!(message.contains("slip walls"), "{message}");
                 Ok(())
             }
             other => Err(format!("expected a solver failure, got {other:?}")),

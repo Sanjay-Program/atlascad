@@ -464,6 +464,48 @@ def run_live_demo() -> None:
             check(geo_job_refused, "gmsh job refuses without gmsh (no fabricated job result)")
             print("  ✓ Engine Orchestration: gmsh job refused (501, no solver installed here)")
 
+        # SU2 takes a configuration plus the mesh it names through the same endpoint.
+        cfd_job = None
+        cfd_job_refused = False
+        try:
+            cfd_job = http_request(port, "POST", "/api/engines/run", body={
+                "engine_id": "su2",
+                "job_type": "su2_config",
+                "parameters": {
+                    "config": (
+                        "SOLVER= EULER\nMATH_PROBLEM= DIRECT\nKIND_TURB_MODEL= NONE\n"
+                        "RESTART_SOL= NO\nREF_DIMENSIONALIZATION= DIMENSIONAL\n"
+                        "GAMMA_VALUE= 1.4\nGAS_CONSTANT= 287.058\nMACH_NUMBER= 0.5\nAOA= 0.0\n"
+                        "SIDESLIP_ANGLE= 0.0\nFREESTREAM_PRESSURE= 101325.0\n"
+                        "FREESTREAM_TEMPERATURE= 288.15\nFREESTREAM_TEMPERATURE_VE= 288.15\n"
+                        "MARKER_EULER= ( wall )\nMARKER_FAR= ( far, inlet, outlet )\n"
+                        "MARKER_MONITORING= ( wall )\nCONV_NUM_METHOD_FLOW= ROE\n"
+                        "CFL_NUMBER= 5.0\nITER= 5\nMESH_FILENAME= mesh.su2\nMESH_FORMAT= SU2\n"
+                        "CONV_FILENAME= history\nOUTPUT_FILES= (RESTART_ASCII, SURFACE_CSV)\n"
+                    ),
+                    "mesh": (
+                        "NDIME= 2\nNPOIN= 6\n0.0 0.0 0\n1.0 0.0 1\n1.0 1.0 2\n0.0 1.0 3\n"
+                        "0.5 0.5 4\n0.5 0.0 5\nNELEM= 4\n5 0 5 1 0\n5 5 2 1 1\n5 2 3 4 2\n"
+                        "5 0 4 3 3\nNMARK= 4\nMARKER_TAG= inlet\nMARKER_ELEM= 1\n3 0 3\n"
+                        "MARKER_TAG= outlet\nMARKER_ELEM= 1\n3 1 2\nMARKER_TAG= wall\n"
+                        "MARKER_ELEM= 2\n3 0 1\n3 2 3\nMARKER_TAG= far\nMARKER_ELEM= 1\n3 4 2\n"
+                    ),
+                },
+            })
+        except RuntimeError as err:
+            cfd_job_refused = "501" in str(err) and "not installed" in str(err)
+        if cfd_job:
+            metrics = cfd_job.get("metrics", {})
+            check(cfd_job.get("status") == "completed", "SU2 job completed")
+            check(metrics.get("exit_code") == 0, "SU2 job reported its own exit code 0")
+            check(metrics.get("mesh_filename") == "mesh.su2", "configuration's mesh name was honoured")
+            check(metrics.get("history_rows", 0) >= 5, "SU2 recorded the convergence history")
+            check(str(cfd_job.get("provenance_hash", "")).startswith("fnv1a64-"), "SU2 job provenance digest recorded")
+            print(f"  ✓ Engine Orchestration: real SU2 job run, exit 0, {metrics.get('history_rows')} history rows, {cfd_job.get('execution_time_ms')} ms")
+        else:
+            check(cfd_job_refused, "SU2 job refuses without SU2_CFD (no fabricated job result)")
+            print("  ✓ Engine Orchestration: SU2 job refused (501, no solver installed here)")
+
         mesh = None
         mesh_refused = False
         try:

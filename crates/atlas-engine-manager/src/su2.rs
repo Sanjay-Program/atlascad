@@ -21,7 +21,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Ratio of specific heats for air.
 const GAMMA: f64 = 1.4;
@@ -410,6 +410,197 @@ pub fn run_ramp_benchmark(timeout: Duration) -> Result<Su2Benchmark, String> {
     Ok(benchmark)
 }
 
+/// Largest result file the digest reads; a huge solution file is not hashed.
+const MAX_HASHED_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// One file a run left behind.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunArtifact {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// What one run of a caller-supplied SU2 configuration produced.
+///
+/// `exit_code` is `SU2_CFD`'s own: a configuration the solver rejects exits non-zero and its error
+/// text is in `log`. `history_rows` is the number of iterations SU2 recorded in `history.csv`, so a
+/// caller can see the run actually advanced.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfigRun {
+    pub solver_version: String,
+    pub executable: String,
+    pub exit_code: Option<i32>,
+    pub log: String,
+    /// The mesh file name the configuration asked for, echoed back.
+    pub mesh_filename: String,
+    pub history_rows: usize,
+    /// Every file the run left behind, sorted by name.
+    pub artifacts: Vec<RunArtifact>,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the configuration, the mesh and `history.csv`.
+    pub provenance_hash: String,
+}
+
+/// File name a configuration points SU2 at: the first token of its `MESH_FILENAME` entry.
+pub fn mesh_filename(config: &str) -> Option<String> {
+    for line in config.lines() {
+        // SU2 comments start with `%`, and a configuration is `KEY= value` per line.
+        let line = line.split('%').next().unwrap_or_default();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("MESH_FILENAME") {
+            continue;
+        }
+        let token = value.split_whitespace().next()?.trim_matches('"');
+        if !token.is_empty() {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// Whether `name` is a bare file name that stays inside the job directory.
+///
+/// The name comes from the caller's configuration, so it is checked before it is joined to a
+/// directory: `../` or an absolute path would otherwise write outside the run's own workdir.
+#[must_use]
+pub fn is_local_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('.')
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains(':')
+        && !name.eq_ignore_ascii_case("job.cfg")
+}
+
+/// Run a caller-supplied configuration and mesh through `SU2_CFD` and return what it wrote.
+///
+/// The configuration is written verbatim as `job.cfg` and run as `SU2_CFD job.cfg`, exactly as it
+/// would be by hand; the mesh is written under the name the configuration itself names. A
+/// configuration SU2 rejects is still a completed run, so its non-zero exit code is returned rather
+/// than turned into an error; only a missing binary or an unstartable process returns `Err`.
+pub fn run_config(
+    config: &str,
+    mesh: &str,
+    mesh_filename: &str,
+    timeout: Duration,
+) -> Result<ConfigRun, String> {
+    if !is_local_filename(mesh_filename) {
+        return Err(format!(
+            "the configuration's MESH_FILENAME `{mesh_filename}` is not a bare file name"
+        ));
+    }
+    let (executable, version) =
+        available().ok_or("SU2 is not installed: put SU2_CFD on PATH or set ATLAS_SU2")?;
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let workspace = env::temp_dir().join(format!("atlas-su2-job-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&workspace)
+        .map_err(|error| format!("cannot create the case directory: {error}"))?;
+    fs::write(workspace.join("job.cfg"), config)
+        .map_err(|error| format!("cannot write the configuration: {error}"))?;
+    fs::write(workspace.join(mesh_filename), mesh)
+        .map_err(|error| format!("cannot write the mesh: {error}"))?;
+
+    let started = Instant::now();
+    let exit_code = match run_case(&executable, &workspace, timeout) {
+        Ok(exit_code) => exit_code,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&workspace);
+            return Err(error);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let log = fs::read_to_string(workspace.join("log.SU2_CFD")).unwrap_or_default();
+    let mut artifacts: Vec<RunArtifact> = Vec::new();
+    let mut history = Vec::new();
+    if let Ok(entries) = fs::read_dir(&workspace) {
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.path().is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "job.cfg" || name == mesh_filename || name == "log.SU2_CFD" {
+                continue;
+            }
+            let bytes = entry.metadata().map_or(0, |metadata| metadata.len());
+            if name == "history.csv"
+                && bytes <= MAX_HASHED_FILE_BYTES
+                && let Ok(contents) = fs::read(entry.path())
+            {
+                history = contents;
+            }
+            artifacts.push(RunArtifact { name, bytes });
+        }
+    }
+    artifacts.sort_by(|left, right| left.name.cmp(&right.name));
+    let history_rows = String::from_utf8_lossy(&history)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        .saturating_sub(1);
+    let _ = fs::remove_dir_all(&workspace);
+
+    Ok(ConfigRun {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        exit_code,
+        log,
+        mesh_filename: mesh_filename.to_string(),
+        history_rows,
+        artifacts,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&[config.as_bytes(), mesh.as_bytes(), &history]),
+    })
+}
+
+/// Run `SU2_CFD job.cfg` in `case`, returning the solver's exit code.
+///
+/// The output goes to a file rather than a pipe: SU2 prints a line per iteration, which would fill
+/// a pipe buffer and stall the solver before it finished.
+fn run_case(executable: &Path, case: &Path, timeout: Duration) -> Result<Option<i32>, String> {
+    let log_path = case.join("log.SU2_CFD");
+    let log =
+        fs::File::create(&log_path).map_err(|error| format!("cannot create SU2's log: {error}"))?;
+    let errors = log
+        .try_clone()
+        .map_err(|error| format!("cannot duplicate SU2's log handle: {error}"))?;
+
+    let mut command = Command::new(executable);
+    command.arg("job.cfg").current_dir(case);
+    if let Some(directory) = executable.parent() {
+        let mut search = directory.as_os_str().to_owned();
+        if let Some(existing) = env::var_os("PATH") {
+            search.push(":");
+            search.push(existing);
+        }
+        command.env("PATH", search);
+    }
+    let mut child = command
+        .stdout(log)
+        .stderr(errors)
+        .spawn()
+        .map_err(|error| format!("cannot start SU2_CFD: {error}"))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code()),
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("SU2_CFD exceeded {} s", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => return Err(format!("cannot wait for SU2_CFD: {error}")),
+        }
+    }
+}
+
 /// Run `SU2_CFD` in the case directory, writing its output to `log.SU2_CFD`.
 ///
 /// The log goes to a file rather than a pipe: SU2 prints a line per iteration, which fills a pipe
@@ -517,6 +708,111 @@ fn parse_restart(text: &str) -> Result<Vec<(f64, f64, f64)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The smallest case this adapter can run: a unit square split into four triangles.
+    const PROBE_MESH: &str = "NDIME= 2\n\
+        NPOIN= 6\n\
+        0.0 0.0 0\n1.0 0.0 1\n1.0 1.0 2\n0.0 1.0 3\n0.5 0.5 4\n0.5 0.0 5\n\
+        NELEM= 4\n\
+        5 0 5 1 0\n5 5 2 1 1\n5 2 3 4 2\n5 0 4 3 3\n\
+        NMARK= 4\n\
+        MARKER_TAG= inlet\nMARKER_ELEM= 1\n3 0 3\n\
+        MARKER_TAG= outlet\nMARKER_ELEM= 1\n3 1 2\n\
+        MARKER_TAG= wall\nMARKER_ELEM= 2\n3 0 1\n3 2 3\n\
+        MARKER_TAG= far\nMARKER_ELEM= 1\n3 4 2\n";
+
+    fn probe_config(iterations: u64) -> String {
+        format!(
+            "SOLVER= EULER\n\
+             MATH_PROBLEM= DIRECT\n\
+             KIND_TURB_MODEL= NONE\n\
+             RESTART_SOL= NO\n\
+             REF_DIMENSIONALIZATION= DIMENSIONAL\n\
+             GAMMA_VALUE= 1.4\n\
+             GAS_CONSTANT= 287.058\n\
+             MACH_NUMBER= 0.5\n\
+             AOA= 0.0\n\
+             SIDESLIP_ANGLE= 0.0\n\
+             FREESTREAM_PRESSURE= 101325.0\n\
+             FREESTREAM_TEMPERATURE= 288.15\n\
+             FREESTREAM_TEMPERATURE_VE= 288.15\n\
+             MARKER_EULER= ( wall )\n\
+             MARKER_FAR= ( far, inlet, outlet )\n\
+             MARKER_MONITORING= ( wall )\n\
+             CONV_NUM_METHOD_FLOW= ROE\n\
+             CFL_NUMBER= 5.0\n\
+             ITER= {iterations}\n\
+             CONV_RESIDUAL_MINVAL= -12\n\
+             MESH_FILENAME= mesh.su2\n\
+             MESH_FORMAT= SU2\n\
+             CONV_FILENAME= history\n\
+             OUTPUT_FILES= (RESTART_ASCII, SURFACE_CSV)\n\
+             SURFACE_FILENAME= surface\n\
+             RESTART_FILENAME= restart\n"
+        )
+    }
+
+    #[test]
+    fn the_mesh_name_comes_from_the_configuration_and_stays_local() -> Result<(), String> {
+        assert_eq!(
+            mesh_filename("SOLVER= EULER\nMESH_FILENAME= mesh.su2\n"),
+            Some("mesh.su2".to_string())
+        );
+        // SU2 comments start with `%`; a commented-out entry must not be read.
+        assert_eq!(mesh_filename("%MESH_FILENAME= old.su2\n"), None);
+        assert_eq!(
+            mesh_filename("mesh_filename = \"part.su2\"\n"),
+            Some("part.su2".to_string())
+        );
+        assert_eq!(mesh_filename("SOLVER= EULER\n"), None);
+
+        assert!(is_local_filename("mesh.su2"));
+        assert!(!is_local_filename("../escape.su2"));
+        assert!(!is_local_filename("sub/mesh.su2"));
+        assert!(!is_local_filename("/etc/passwd"));
+        assert!(!is_local_filename("job.cfg"));
+        assert!(!is_local_filename(""));
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_configuration_runs_when_su2_is_installed() -> Result<(), String> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: SU2_CFD is not installed in this environment");
+            return Ok(());
+        }
+        let config = probe_config(10);
+        let run = run_config(&config, PROBE_MESH, "mesh.su2", Duration::from_secs(120))?;
+        assert_eq!(run.exit_code, Some(0));
+        assert_eq!(run.mesh_filename, "mesh.su2");
+        assert!(run.history_rows >= 10, "history rows: {}", run.history_rows);
+        let names: Vec<&str> = run.artifacts.iter().map(|a| a.name.as_str()).collect();
+        assert!(names.contains(&"history.csv"), "artifacts: {names:?}");
+        assert!(run.provenance_hash.starts_with("fnv1a64-"));
+        // SU2's CSV output is deterministic, so the digest must not move between two identical
+        // runs; the log carries iteration timings and is therefore not hashed.
+        let again = run_config(&config, PROBE_MESH, "mesh.su2", Duration::from_secs(120))?;
+        assert_eq!(again.provenance_hash, run.provenance_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn a_configuration_su2_rejects_reports_its_exit_code() -> Result<(), String> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: SU2_CFD is not installed in this environment");
+            return Ok(());
+        }
+        // Euler solvers only accept slip walls; a heat-flux wall is refused before any iteration.
+        let config = probe_config(5).replace("MARKER_EULER= ( wall )", "MARKER_HEATFLUX= ( wall )");
+        let run = run_config(&config, PROBE_MESH, "mesh.su2", Duration::from_secs(120))?;
+        assert_eq!(run.exit_code, Some(1));
+        assert!(
+            run.log.contains("slip walls"),
+            "the log should carry SU2's own error text: {}",
+            &run.log[..run.log.len().min(400)]
+        );
+        Ok(())
+    }
 
     #[test]
     fn the_shock_relations_reproduce_the_published_tables() -> Result<(), Box<dyn std::error::Error>>
