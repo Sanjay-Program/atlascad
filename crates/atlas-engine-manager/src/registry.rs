@@ -91,7 +91,9 @@ mod tests {
             Err(error) => error,
         };
         assert!(
-            error.to_string().contains(crate::execution::CALCULIX_JOB_TYPE),
+            error
+                .to_string()
+                .contains(crate::execution::CALCULIX_JOB_TYPE),
             "{error}"
         );
 
