@@ -5,20 +5,23 @@
 //! hands them to an adapter that knows how to drive the real solver, and the result carries the
 //! solver's own output and a digest over what was submitted and what came back.
 //!
-//! Only adapters with a genuinely general entry point are wired here. Today that is ngspice, whose
-//! batch mode takes a whole SPICE deck; the deck is program text for the solver, so this endpoint
-//! executes what the caller writes, exactly like running `ngspice` on the same file by hand. It is
-//! behind the same defences as every other studio endpoint (a same-origin check, plus a token when
-//! the studio is not on loopback). Every other engine answers with an explicit refusal naming the
-//! supported job types, never with a synthesized result.
+//! Only adapters with a genuinely general entry point are wired here. Today those are ngspice, whose
+//! batch mode takes a whole SPICE deck, and CalculiX, whose batch mode takes a whole `*INP` deck;
+//! a deck is program text for the solver, so this endpoint executes what the caller writes, exactly
+//! like running `ngspice` or `ccx` on the same file by hand. It is behind the same defences as
+//! every other studio endpoint (a same-origin check, plus a token when the studio is not on
+//! loopback). Every other engine answers with an explicit refusal naming the supported job types,
+//! never with a synthesized result.
 
-use crate::ngspice;
+use crate::{calculix, ngspice};
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Job type that submits a SPICE deck to `ngspice`.
 pub const NGSPICE_JOB_TYPE: &str = "spice_netlist";
+/// Job type that submits a CalculiX `*INP` deck to `ccx`.
+pub const CALCULIX_JOB_TYPE: &str = "calculix_input_deck";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -52,6 +55,7 @@ impl std::error::Error for ExecutionError {}
 pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
     match engine_id {
         "ngspice" => &[NGSPICE_JOB_TYPE],
+        "calculix" => &[CALCULIX_JOB_TYPE],
         _ => &[],
     }
 }
@@ -64,6 +68,7 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
 pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
     match req.engine_id.as_str() {
         "ngspice" => execute_ngspice(req),
+        "calculix" => execute_calculix(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -153,6 +158,105 @@ fn execute_ngspice(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionE
     })
 }
 
+fn execute_calculix(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    match req.job_type.as_deref() {
+        None | Some(CALCULIX_JOB_TYPE) => {}
+        Some(other) => {
+            return Err(ExecutionError::Unsupported(format!(
+                "`calculix` has no job adapter for `{other}`: no solver was run; supported job types: {CALCULIX_JOB_TYPE}"
+            )));
+        }
+    }
+    let deck = req
+        .parameters
+        .get("input_deck")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExecutionError::Invalid(
+                "parameters.input_deck is required: the CalculiX `*INP` deck to run, as a string"
+                    .to_string(),
+            )
+        })?;
+    if deck.trim().is_empty() {
+        return Err(ExecutionError::Invalid(
+            "parameters.input_deck is empty: there is no deck to run".to_string(),
+        ));
+    }
+    if deck.len() > MAX_NETLIST_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.input_deck is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+            deck.len()
+        )));
+    }
+    // A CalculiX deck always opens with a keyword card. Refusing here keeps an unrelated file from
+    // being handed to the solver and reported back as a confusing input error.
+    if !deck.trim_start().starts_with('*') {
+        return Err(ExecutionError::Invalid(
+            "parameters.input_deck is not a CalculiX deck: it must open with a `*` keyword card"
+                .to_string(),
+        ));
+    }
+
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = calculix::run_input_deck(deck, timeout).map_err(ExecutionError::Unsupported)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+    // CalculiX reports input errors with a non-zero exit code; a `*ERROR` line in a zero-exit run
+    // is still the solver rejecting part of the deck, so neither case is reported as success.
+    let rejected = run.exit_code != Some(0) || log.contains("*ERROR");
+    if rejected {
+        return Err(ExecutionError::SolverFailed(format!(
+            "ccx rejected the job with exit code {}: {}",
+            run.exit_code
+                .map_or_else(|| "signal".to_string(), |code| code.to_string()),
+            log.trim()
+        )));
+    }
+
+    let artifacts: Vec<Value> = run
+        .artifacts
+        .iter()
+        .map(|artifact| json!({ "name": artifact.name, "bytes": artifact.bytes }))
+        .collect();
+    let mut warnings = Vec::new();
+    if run.log.len() > MAX_LOG_BYTES {
+        warnings.push(format!(
+            "the solver log was {} bytes; only the last {MAX_LOG_BYTES} are returned",
+            run.log.len()
+        ));
+    }
+    let dat = run
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.name == "job.dat")
+        .map(|artifact| artifact.bytes)
+        .unwrap_or(0);
+    if dat == 0 {
+        warnings.push(
+            "the run produced no job.dat: the deck asked CalculiX for no printed results"
+                .to_string(),
+        );
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": CALCULIX_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "exit_code": run.exit_code,
+            "deck_bytes": deck.len(),
+            "log": log,
+            "artifacts": artifacts,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 /// Last `limit` bytes of `text`, cut on a character boundary and marked when shortened.
 fn tail(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -183,13 +287,118 @@ mod tests {
 
     #[test]
     fn an_engine_without_a_job_adapter_refuses() -> Result<(), String> {
-        match execute(&request("calculix", Some("static_fea"), json!({}))) {
+        match execute(&request("openfoam", Some("steady_state"), json!({}))) {
             Err(ExecutionError::Unsupported(message)) => {
                 assert!(message.contains("no execution adapter"), "{message}");
-                assert!(message.contains("calculix"), "{message}");
+                assert!(message.contains("openfoam"), "{message}");
+            }
+            other => return Err(format!("expected an explicit refusal, got {other:?}")),
+        }
+        // CalculiX now has an adapter, but only for whole input decks; another job type must
+        // still name what it does support rather than running something else.
+        match execute(&request("calculix", Some("static_fea"), json!({}))) {
+            Err(ExecutionError::Unsupported(message)) => {
+                assert!(message.contains(CALCULIX_JOB_TYPE), "{message}");
                 Ok(())
             }
-            other => Err(format!("expected an explicit refusal, got {other:?}")),
+            other => Err(format!("expected an unsupported job type, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_calculix_deck_that_is_not_one_is_refused_before_the_solver_runs() -> Result<(), String> {
+        match execute(&request(
+            "calculix",
+            Some(CALCULIX_JOB_TYPE),
+            json!({ "input_deck": "just some words" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("keyword card"), "{message}");
+            }
+            other => return Err(format!("expected an invalid request, got {other:?}")),
+        }
+        match execute(&request("calculix", Some(CALCULIX_JOB_TYPE), json!({}))) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("parameters.input_deck"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a missing deck refusal, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_cube_deck_runs_on_ccx_and_hashes_the_same_twice() -> Result<(), String> {
+        if calculix::discover_executable().is_none() {
+            eprintln!("SKIP: ccx is not installed in this environment");
+            return Ok(());
+        }
+        // A single C3D8 element pulled along x: CalculiX prints the tip displacement it solved.
+        let deck = "*HEADING\nAtlasCAD cube job\n*NODE, NSET=NALL\n\
+                    1,0,0,0\n2,10,0,0\n3,10,10,0\n4,0,10,0\n\
+                    5,0,0,10\n6,10,0,10\n7,10,10,10\n8,0,10,10\n\
+                    *ELEMENT, TYPE=C3D8, ELSET=EALL\n1,1,2,3,4,5,6,7,8\n\
+                    *NSET, NSET=FIXED\n1,2,3,4\n*NSET, NSET=TIP\n5,6,7,8\n\
+                    *BOUNDARY\nFIXED,1,3,0.0\n\
+                    *MATERIAL, NAME=STEEL\n*ELASTIC\n210000.,0.3\n\
+                    *SOLID SECTION, ELSET=EALL, MATERIAL=STEEL\n1.0\n\
+                    *STEP\n*STATIC\n*CLOAD\nTIP,1,25.0\n\
+                    *NODE PRINT, NSET=NALL\nU\n*END STEP\n";
+        let result = execute(&request(
+            "calculix",
+            Some(CALCULIX_JOB_TYPE),
+            json!({ "input_deck": deck }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["exit_code"].as_u64(), Some(0));
+        assert_eq!(
+            result.output["deck_bytes"].as_u64(),
+            Some(deck.len() as u64)
+        );
+        let names: Vec<&str> = result.output["artifacts"]
+            .as_array()
+            .map(|artifacts| {
+                artifacts
+                    .iter()
+                    .filter_map(|artifact| artifact["name"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(names.contains(&"job.dat"), "artifacts: {names:?}");
+        assert!(names.contains(&"job.frd"), "artifacts: {names:?}");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+
+        let again = execute(&request(
+            "calculix",
+            Some(CALCULIX_JOB_TYPE),
+            json!({ "input_deck": deck }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(again.provenance_hash, result.provenance_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_calculix_deck_reports_the_solver_exit_and_error() -> Result<(), String> {
+        if calculix::discover_executable().is_none() {
+            eprintln!("SKIP: ccx is not installed in this environment");
+            return Ok(());
+        }
+        // Element 1 references nodes that were never defined, which ccx reports and exits on.
+        let deck = "*HEADING\nbroken\n*NODE, NSET=NALL\n1,0,0,0\n\
+                    *ELEMENT, TYPE=C3D8, ELSET=EALL\n1,1,2,3,4,5,6,7,8\n\
+                    *STEP\n*STATIC\n*END STEP\n";
+        match execute(&request(
+            "calculix",
+            Some(CALCULIX_JOB_TYPE),
+            json!({ "input_deck": deck }),
+        )) {
+            Err(ExecutionError::SolverFailed(message)) => {
+                assert!(message.contains("ccx rejected"), "{message}");
+                assert!(message.contains("*ERROR"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a solver failure, got {other:?}")),
         }
     }
 

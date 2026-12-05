@@ -126,9 +126,11 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Only `ngspice` has a general job adapter today: `job_type: "spice_netlist"` carries a
-SPICE deck in `parameters.netlist`, which is written to a private work directory and run with
-`ngspice -b`. The response carries the solver's own exit code, its log and the files the deck wrote.
+"run this job". Two engines have a general job adapter, each through the batch entry point its own
+solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
+`parameters.netlist`, and `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
+`parameters.input_deck`. Each is written to a private work directory and run as `ngspice -b` or
+`ccx`. The response carries the solver's own exit code, its log and the files the deck wrote.
 
 Measured 2026-12-05 on ngspice 41:
 
@@ -138,13 +140,24 @@ Measured 2026-12-05 on ngspice 41:
 | The same deck again | Same digest and same solved values |
 | Unknown subcircuit (`X1 out 0 nope`) | `422`, `solver_failed`, exit code 1, `Error: unknown subckt: x1 out 0 nope` |
 | Deck absent or over 256 KiB | `400`, `bad_request`, before any solver starts |
-| `calculix`/`pandapower` or an unknown job type | `501`, `unavailable`, message names the supported job types |
+| `pandapower` or an engine with no job adapter | `501`, `unavailable`, message names the supported job types |
 
-The digest covers the submitted deck and every data file the deck wrote. The solver log is excluded
-because ngspice stamps it with wall-clock time and free-memory figures, so hashing it would make the
-digest change on every otherwise identical run. A deck that writes a `wrdata` file therefore gets a
-digest over both the deck and that waveform, and a deck that only prints to the log gets a digest
-over the deck alone.
+Measured 2026-12-05 on CalculiX 2.23:
+
+| Job | Result |
+| --- | --- |
+| One C3D8 element, clamped bottom face, 25 N per tip node in x, `*NODE PRINT U` | `status: completed`, exit 0, 40 ms, six files (`.dat`, `.frd`, `.cvg`, `.sta`, `.12d`, `spooles.out`), `job.dat` 581 bytes, `fnv1a64-b53772cd1c39a885` |
+| The same deck again | Same digest, same files |
+| Element referencing undefined nodes | `422`, `solver_failed`, exit code 201, `*ERROR reading *ELEMENT: node 2 of element 1 is not defined` |
+| Deck absent, empty, over 256 KiB, or not opening with `*` | `400`, `bad_request`, before any solver starts |
+| `job_type: "static_fea"` on `calculix` | `501`, `unavailable`, message names `calculix_input_deck` |
+
+The digest covers the submitted deck and its data files. For ngspice that is every file the deck
+wrote except the log; for CalculiX it is `job.dat` and `job.frd`. The records that change on every
+otherwise identical run are excluded — ngspice's log carries wall-clock timestamps and free-memory
+figures, and CalculiX's `.frd` header carries the date, time, host and directory. A deck that writes
+a `wrdata` file therefore gets a digest over both the deck and that waveform, and a deck that only
+prints to the log gets a digest over the deck alone.
 
 ## Generated status
 
@@ -158,4 +171,7 @@ trust when this page and it disagree.
 Every registry entry has a benchmark adapter, so there is no engine without a measured row. What is
 still unmeasured: memory ceilings and hardware-GPU frame times (the headless frame-time figure on
 SwiftShader is recorded in PR-009 of the remediation backlog), a second independent reference for
-the CalculiX document solve, and job execution for the engines other than ngspice.
+the CalculiX document solve, and job execution for the nineteen engines other than ngspice and
+CalculiX. For those engines the solver's entry point is a library call or a case directory (say an
+OpenFOAM tutorial layout), not a single deck, so a job adapter would have to define and document
+per-engine job semantics rather than hand the solver a file it already knows how to read.

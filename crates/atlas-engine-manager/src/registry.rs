@@ -71,10 +71,13 @@ mod tests {
 
         let ccx_id = EngineId::new("calculix");
         let health = mgr.test_health(&ccx_id);
-        // Registration is not availability: no adapter exists, so the engine is not healthy.
+        // The bare registry only carries metadata, so it does not probe the solver: registration
+        // is not availability. The studio's `/api/engines/health` reports the detected binary.
         assert!(!health.healthy);
-        assert!(health.message.contains("No execution adapter"));
+        assert!(health.message.contains("no job can run"));
 
+        // CalculiX has a deck adapter, so its refusal names that job type rather than claiming no
+        // adapter exists.
         let req = EngineJobRequest {
             job_id: "test-job-1".to_string(),
             engine_id: ccx_id,
@@ -84,6 +87,24 @@ mod tests {
             timeout_seconds: 30,
         };
         let error = match mgr.execute_job(&req) {
+            Ok(_) => return Err("an unsupported job type must fail".into()),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_string().contains(crate::execution::CALCULIX_JOB_TYPE),
+            "{error}"
+        );
+
+        // An engine with no deck entry point still refuses with the generic message.
+        let openfoam = EngineJobRequest {
+            job_id: "test-job-2".to_string(),
+            engine_id: EngineId::new("openfoam"),
+            job_type: Some("steady_state".to_string()),
+            model_revision: 1,
+            parameters: serde_json::json!({}),
+            timeout_seconds: 30,
+        };
+        let error = match mgr.execute_job(&openfoam) {
             Ok(_) => return Err("a job without an adapter must fail".into()),
             Err(error) => error,
         };

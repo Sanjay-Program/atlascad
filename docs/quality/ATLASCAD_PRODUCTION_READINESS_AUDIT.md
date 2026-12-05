@@ -93,8 +93,11 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
   `kind == "unavailable"`), `engine_discovery_guides_and_benchmark_api` (no `accuracy_score`),
   the graph test (node is not `Current` after refusal), and
   `test_engine_manager_orchestration` (health is not healthy, job is an error).
-- **Live check:** `POST /api/engines/run {"engine_id":"calculix",…}` → `501`, message
-  ``no execution adapter is installed for `CalculiX…`; no solver was run and no result is reported``.
+- **Live check (as recorded on 2026-11-26):** `POST /api/engines/run {"engine_id":"calculix",…}` → `501`,
+  message ``no execution adapter is installed for `CalculiX…`; no solver was run and no result is
+  reported``. CalculiX has since gained a deck adapter, so the same request now answers `400`
+  (`parameters.input_deck` is required) and a submitted `calculix_input_deck` runs `ccx`; engines
+  without an adapter still answer `501` with the same message.
 - **Remaining risk:** the UI still lists engines and offers run actions; they now fail visibly
   rather than silently lying. Real adapters remain absent.
 

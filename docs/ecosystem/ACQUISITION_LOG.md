@@ -12,14 +12,14 @@ removed.
 | Engine | Version | How it was obtained | What was actually verified |
 | --- | --- | --- | --- |
 | `truck` | 0.6.0 (vendored) | Workspace dependency (`crates/cad-kernel-truck`) | Parametric extrude/cut/revolve and export paths covered by workspace tests |
-| CalculiX `ccx` | 2.23 | `pip install cad-ccx` (conda-forge build), rootless | Real axial-tension run parsed and compared with `F L/(A E)`: 0.404% error. See [`ENGINE_BENCHMARKS.md`](../validation/ENGINE_BENCHMARKS.md) |
+| CalculiX `ccx` | 2.23 | `pip install cad-ccx` (conda-forge build), rootless | Real axial-tension run parsed and compared with `F L/(A E)`: 0.404% error, plus a submitted `*INP` deck through `/api/engines/run` (exit 0, 40 ms, run-stable digest; a rejected deck returns `422`). See [`ENGINE_BENCHMARKS.md`](../validation/ENGINE_BENCHMARKS.md) |
 | ngspice | 41 | conda-forge via micromamba, rootless | Real RC step transient parsed and compared with `1 - exp(-t/RC)`: 0.0101% max error |
 
 Every adapter is benchmark-scoped: `/api/engines/health` reports the detected binary or imported
 module and `/api/engines/benchmark` returns the measured comparison against the independent
 reference. Job execution through `/api/engines/run` exists where an adapter has a general entry
-point — `ngspice` runs a submitted `spice_netlist` deck — and the other engines refuse with `501`
-and name the job types they support.
+point — `ngspice` runs a submitted `spice_netlist` deck and `calculix` a submitted
+`calculix_input_deck` — and the other engines refuse with `501` and name the job types they support.
 
 ## Researched, not integrated
 

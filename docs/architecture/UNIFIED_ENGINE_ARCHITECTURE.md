@@ -7,55 +7,57 @@ AtlasCAD orchestrates external and native engineering engines through a unified 
 
 ## 1. Engine Adapter Trait (`EngineAdapter`)
 
-Every integrated engineering engine implements the standard `EngineAdapter` trait:
+Every integrated engineering engine implements the standard `EngineAdapter` trait. The definitions
+live in `crates/atlas-engine-manager/src/adapters.rs` and `crates/cad-engineering/src/engine.rs`:
 
 ```rust
-use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EngineInfo {
-    pub id: String,
-    pub name: String,
-    pub discipline: String,
-    pub version: String,
-    pub license: String,
-    pub license_tier: String, // "Tier A", "Tier B", "Tier C"
-    pub execution_model: String, // "In-Process", "C ABI", "Subprocess"
-    pub available: bool,
-    pub binary_path: Option<PathBuf>,
+pub trait EngineAdapter: Send + Sync {
+    fn engine_info(&self) -> &EngineInfo;
+    fn test_health(&self) -> EngineHealthReport;
+    fn execute_job(&self, req: &EngineJobRequest) -> Result<EngineJobResult, CoreError>;
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineJobRequest {
     pub job_id: String,
-    pub engine_id: String,
+    pub engine_id: EngineId,
+    pub job_type: Option<String>,
     pub model_revision: u64,
-    pub input_data: serde_json::Value,
+    pub parameters: serde_json::Value,
     pub timeout_seconds: u64,
-    pub max_memory_mb: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineJobResult {
     pub job_id: String,
-    pub engine_id: String,
+    pub engine_id: EngineId,
     pub success: bool,
     pub elapsed_ms: u64,
-    pub output_data: serde_json::Value,
+    pub output: serde_json::Value,
     pub error_message: Option<String>,
     pub warnings: Vec<String>,
     pub provenance_hash: String,
 }
-
-pub trait EngineAdapter: Send + Sync {
-    fn info(&self) -> EngineInfo;
-    fn check_environment(&self) -> Result<(), String>;
-    fn prepare_job(&self, req: &EngineJobRequest, work_dir: &Path) -> Result<PathBuf, String>;
-    fn execute_job(&self, req: &EngineJobRequest, work_dir: &Path) -> Result<EngineJobResult, String>;
-    fn cancel_job(&self, job_id: &str) -> Result<(), String>;
-}
 ```
+
+`EngineInfo` carries `id`, `name`, `discipline`, `version`, `license`, `license_tier`,
+`execution_model`, `capabilities`, `available`, `binary_path` and `description`. Jobs identify the
+work with `job_type` plus arbitrary `parameters`; there is no typed per-engine payload, because each
+solver takes its own input format.
+
+### Job execution is a dispatcher, not a trait method
+
+`EngineManager::execute_job` delegates to `atlas_engine_manager::execution::execute`, which owns the
+only job semantics the project implements. An engine is wired there only when its solver has a
+genuinely general entry point — a whole input deck — so a job always means "run this deck", which is
+exactly what running the solver by hand would do:
+
+| Engine | `job_type` | Parameter | Runs |
+| --- | --- | --- | --- |
+| `ngspice` | `spice_netlist` | `parameters.netlist` | `ngspice -b` on the submitted deck |
+| `calculix` | `calculix_input_deck` | `parameters.input_deck` | `ccx` on the submitted `.inp` |
+
+Every other engine or job type returns `ExecutionError::Unsupported` (HTTP `501`) naming the
+supported types; a malformed request returns `Invalid` (`400`); a solver that runs and rejects the
+deck returns `SolverFailed` (`422`) carrying the solver's own log. No path synthesizes a result.
 
 ---
 

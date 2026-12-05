@@ -126,6 +126,139 @@ pub fn run_tension_bar_benchmark(timeout: Duration) -> Result<CalculixBenchmark,
     })
 }
 
+/// Files larger than this are not read for the digest: a big `.frd` is still listed as an
+/// artifact, but the digest then covers the deck and the smaller files only.
+const MAX_HASHED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// A file the caller's deck left behind in the solver work directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeckArtifact {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// What one run of a caller-supplied CalculiX input deck produced.
+///
+/// `exit_code` is `ccx`'s own: zero means it ran the deck and non-zero means it rejected it, in
+/// which case `log` carries the solver's error text. Files the deck wrote are listed in
+/// `artifacts`; the `.dat` and `.frd` results are the two that carry the solution.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeckRun {
+    pub solver_version: String,
+    pub executable: String,
+    pub exit_code: Option<i32>,
+    pub log: String,
+    /// Every file the run left behind, sorted by name.
+    pub artifacts: Vec<DeckArtifact>,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted deck and its `.dat`/`.frd` results.
+    pub provenance_hash: String,
+}
+
+/// Run a caller-supplied `*INP` deck through the installed `ccx` and return its own output.
+///
+/// The deck is written to a private work directory as `job.inp` and run as `ccx job`, exactly as
+/// it would be by hand. Nothing in the deck is interpreted or rewritten. A deck CalculiX rejects
+/// is still a completed run, so its non-zero exit code is returned instead of being turned into an
+/// error; only a missing binary, an unstartable process or a timeout return `Err`.
+pub fn run_input_deck(deck: &str, timeout: Duration) -> Result<DeckRun, String> {
+    let executable = discover_executable()
+        .ok_or("CalculiX `ccx` is not installed: put ccx on PATH or set ATLAS_CCX")?;
+    let version = solver_version(&executable, timeout)?;
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let workdir = env::temp_dir().join(format!("atlas-ccx-job-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&workdir)
+        .map_err(|error| format!("cannot create the solver workdir: {error}"))?;
+
+    let stem = "job";
+    fs::write(workdir.join(format!("{stem}.inp")), deck)
+        .map_err(|error| format!("cannot write the solver deck: {error}"))?;
+    let mut command = Command::new(&executable);
+    command.arg(stem).current_dir(&workdir);
+
+    let started = Instant::now();
+    let outcome = match output_with_timeout(command, Duration::from_secs(2) + timeout) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&workdir);
+            return Err(error);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&outcome.stdout),
+        String::from_utf8_lossy(&outcome.stderr)
+    );
+    let mut artifacts: Vec<DeckArtifact> = Vec::new();
+    let mut results: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&workdir) {
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.path().is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == format!("{stem}.inp") {
+                continue;
+            }
+            let bytes = entry.metadata().map_or(0, |metadata| metadata.len());
+            // CalculiX writes the solution to `<stem>.dat` and `<stem>.frd`; its `.sta`, `.cvg`
+            // and `spooles.out` bookkeeping record how the run went, not what it solved, so they
+            // are listed but kept out of the digest to keep the hash stable across machines.
+            let is_result = name == format!("{stem}.dat") || name == format!("{stem}.frd");
+            if is_result
+                && bytes <= MAX_HASHED_FILE_BYTES
+                && let Ok(contents) = fs::read(entry.path())
+            {
+                let contents = if name.ends_with(".frd") {
+                    strip_frd_run_header(&String::from_utf8_lossy(&contents)).into_bytes()
+                } else {
+                    contents
+                };
+                results.push((name.clone(), contents));
+            }
+            artifacts.push(DeckArtifact { name, bytes });
+        }
+    }
+    artifacts.sort_by(|left, right| left.name.cmp(&right.name));
+    results.sort_by(|left, right| left.0.cmp(&right.0));
+    let _ = fs::remove_dir_all(&workdir);
+
+    let mut parts: Vec<&[u8]> = vec![deck.as_bytes()];
+    parts.extend(results.iter().map(|(_, contents)| contents.as_slice()));
+    Ok(DeckRun {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        exit_code: outcome.status.code(),
+        log,
+        artifacts,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&parts),
+    })
+}
+
+/// Drop the FRD header records that describe the machine and clock rather than the solution.
+///
+/// CalculiX writes `DATE`, `TIME`, `HOST`, `DIR` and `DBN` into every `.frd` header, so two
+/// byte-identical runs of the same deck still differ there. Those records are removed before the
+/// file is hashed, which leaves the mesh, the results and the solver version covered.
+fn strip_frd_run_header(frd: &str) -> String {
+    const ENVIRONMENT_RECORDS: [&str; 5] = ["1UDATE", "1UTIME", "1UHOST", "1UDIR", "1UDBN"];
+    frd.lines()
+        .filter(|line| {
+            let key = line.trim_start();
+            !ENVIRONMENT_RECORDS
+                .iter()
+                .any(|record| key.starts_with(record))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Upper bound on the tetrahedra this adapter will submit in one deck.
 ///
 /// Well beyond any document the studio meshes at its default element size, but it stops a
@@ -932,6 +1065,21 @@ mod tests {
         // The corner of both top triangles carries a third of each: 2.0 * 1/3 N downwards.
         assert!(deck.contains("5,3,-0.666666667"), "{deck}");
         Ok(())
+    }
+
+    #[test]
+    fn frd_run_environment_is_stripped_from_the_digest_input() {
+        let first = "    1C\n\n    1UDATE              05.december.2026\n\n    1UTIME              14:21:31\n\n    1UPGM               CalculiX\n\n    1UHOST              builder\n\n    2C\n";
+        let second = first
+            .replace("05.december.2026", "06.december.2026")
+            .replace("14:21:31", "09:00:00")
+            .replace("builder", "laptop");
+        let stripped_first = strip_frd_run_header(first);
+        assert_eq!(stripped_first, strip_frd_run_header(&second));
+        // The solver identity and the data blocks must survive the strip.
+        assert!(stripped_first.contains("1UPGM"));
+        assert!(stripped_first.contains("2C"));
+        assert!(!stripped_first.contains("14:21:31"));
     }
 
     #[test]

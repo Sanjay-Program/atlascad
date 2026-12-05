@@ -4114,17 +4114,32 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(bad_health.status, 404);
 
     // 4-5. POST /api/engines/run refuses when no job adapter exists. It must not return a
-    // synthesized stress or load-flow result: an engineering result has to come from an engine that
-    // actually ran.
-    for (engine_id, job_type) in [("calculix", "static_fea"), ("pandapower", "ac_load_flow")] {
-        let body = format!(r#"{{"engine_id": "{engine_id}", "job_type": "{job_type}"}}"#);
-        let refused = post(addr, "/api/engines/run", &body)?;
-        assert_eq!(refused.status, 501, "engine {engine_id} must refuse");
-        let error = json(&refused)?;
-        assert_eq!(error["error"]["kind"], "unavailable");
-        let message = error["error"]["message"].as_str().ok_or("message")?;
-        assert!(message.contains("no execution adapter"), "{message}");
-    }
+    // synthesized load-flow result: an engineering result has to come from an engine that actually
+    // ran.
+    let refused = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "pandapower", "job_type": "ac_load_flow"}"#,
+    )?;
+    assert_eq!(refused.status, 501, "pandapower must refuse");
+    let error = json(&refused)?;
+    assert_eq!(error["error"]["kind"], "unavailable");
+    let message = error["error"]["message"].as_str().ok_or("message")?;
+    assert!(message.contains("no execution adapter"), "{message}");
+
+    // CalculiX has an adapter for whole `*INP` decks only; another job type names what it does
+    // support rather than running something else or claiming no adapter exists.
+    let fea_refusal = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "calculix", "job_type": "static_fea"}"#,
+    )?;
+    assert_eq!(fea_refusal.status, 501);
+    let fea_refusal = json(&fea_refusal)?;
+    assert_eq!(fea_refusal["error"]["kind"], "unavailable");
+    let message = fea_refusal["error"]["message"].as_str().ok_or("message")?;
+    assert!(message.contains("no job adapter"), "{message}");
+    assert!(message.contains("calculix_input_deck"), "{message}");
 
     // 6. ngspice has a job adapter, so only an unknown job type refuses, and it says which type it
     // does support instead of pretending no adapter exists.
@@ -4182,6 +4197,57 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(failed["error"]["kind"], "solver_failed");
         let message = failed["error"]["message"].as_str().ok_or("message")?;
         assert!(message.contains("exit code 1"), "{message}");
+    }
+
+    // 10. CalculiX takes a whole input deck on the same endpoint. A missing deck is the caller's
+    // mistake, not an unavailable engine.
+    let missing_input = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "calculix", "job_type": "calculix_input_deck", "parameters": {}}"#,
+    )?;
+    assert_eq!(missing_input.status, 400);
+    let missing_input = json(&missing_input)?;
+    assert_eq!(missing_input["error"]["kind"], "bad_request");
+    let message = missing_input["error"]["message"]
+        .as_str()
+        .ok_or("message")?;
+    assert!(message.contains("input_deck"), "{message}");
+
+    if atlas_engine_manager::calculix::discover_executable().is_some() {
+        // 11. A submitted deck really runs: the response carries ccx's own exit code and the files
+        // it wrote, not a synthesized stress field.
+        let cube = r#"{"engine_id": "calculix", "job_type": "calculix_input_deck", "parameters": {"input_deck": "*HEADING\ncube\n*NODE, NSET=NALL\n1,0,0,0\n2,10,0,0\n3,10,10,0\n4,0,10,0\n5,0,0,10\n6,10,0,10\n7,10,10,10\n8,0,10,10\n*ELEMENT, TYPE=C3D8, ELSET=EALL\n1,1,2,3,4,5,6,7,8\n*NSET, NSET=FIXED\n1,2,3,4\n*NSET, NSET=TIP\n5,6,7,8\n*BOUNDARY\nFIXED,1,3,0.0\n*MATERIAL, NAME=STEEL\n*ELASTIC\n210000.,0.3\n*SOLID SECTION, ELSET=EALL, MATERIAL=STEEL\n1.0\n*STEP\n*STATIC\n*CLOAD\nTIP,1,25.0\n*NODE PRINT, NSET=NALL\nU\n*END STEP\n"}}"#;
+        let completed = post(addr, "/api/engines/run", cube)?;
+        let body = String::from_utf8_lossy(&completed.body).into_owned();
+        assert_eq!(completed.status, 200, "{body}");
+        let completed = json(&completed)?;
+        assert_eq!(completed["engine_id"], "calculix");
+        assert_eq!(completed["status"], "completed");
+        assert_eq!(completed["metrics"]["exit_code"], 0);
+        let artifacts = completed["metrics"]["artifacts"]
+            .as_array()
+            .ok_or("artifacts")?;
+        assert!(
+            artifacts.iter().any(|a| a["name"] == "job.dat"),
+            "artifacts: {artifacts:?}"
+        );
+        assert!(
+            completed["provenance_hash"]
+                .as_str()
+                .ok_or("provenance")?
+                .starts_with("fnv1a64-")
+        );
+
+        // 12. A deck ccx rejects is a failed computation with the solver's own words.
+        let broken = r#"{"engine_id": "calculix", "job_type": "calculix_input_deck", "parameters": {"input_deck": "*HEADING\nbroken\n*NODE, NSET=NALL\n1,0,0,0\n*ELEMENT, TYPE=C3D8, ELSET=EALL\n1,1,2,3,4,5,6,7,8\n*STEP\n*STATIC\n*END STEP\n"}}"#;
+        let failed = post(addr, "/api/engines/run", broken)?;
+        assert_eq!(failed.status, 422);
+        let failed = json(&failed)?;
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["error"]["kind"], "solver_failed");
+        let message = failed["error"]["message"].as_str().ok_or("message")?;
+        assert!(message.contains("ccx rejected"), "{message}");
     }
 
     Ok(())

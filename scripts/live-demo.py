@@ -396,6 +396,44 @@ def run_live_demo() -> None:
             check(job_refused, "job execution refuses without ngspice (no fabricated job result)")
             print("  ✓ Engine Orchestration: ngspice job refused (501, no solver installed here)")
 
+        # CalculiX takes a whole *INP deck through the same endpoint.
+        ccx_job = None
+        ccx_job_refused = False
+        try:
+            ccx_job = http_request(port, "POST", "/api/engines/run", body={
+                "engine_id": "calculix",
+                "job_type": "calculix_input_deck",
+                "parameters": {
+                    "input_deck": (
+                        "*HEADING\nAtlasCAD cube job\n"
+                        "*NODE, NSET=NALL\n1,0,0,0\n2,10,0,0\n3,10,10,0\n4,0,10,0\n"
+                        "5,0,0,10\n6,10,0,10\n7,10,10,10\n8,0,10,10\n"
+                        "*ELEMENT, TYPE=C3D8, ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+                        "*NSET, NSET=FIXED\n1,2,3,4\n*NSET, NSET=TIP\n5,6,7,8\n"
+                        "*BOUNDARY\nFIXED,1,3,0.0\n"
+                        "*MATERIAL, NAME=STEEL\n*ELASTIC\n210000.,0.3\n"
+                        "*SOLID SECTION, ELSET=EALL, MATERIAL=STEEL\n1.0\n"
+                        "*STEP\n*STATIC\n*CLOAD\nTIP,1,25.0\n"
+                        "*NODE PRINT, NSET=NALL\nU\n*END STEP\n"
+                    )
+                },
+            })
+        except RuntimeError as err:
+            ccx_job_refused = "501" in str(err) and "not installed" in str(err)
+        if ccx_job:
+            metrics = ccx_job.get("metrics", {})
+            names = [artifact.get("name") for artifact in metrics.get("artifacts", [])]
+            check(ccx_job.get("status") == "completed", "CalculiX job completed")
+            check(metrics.get("exit_code") == 0, "CalculiX job reported its own exit code 0")
+            check("job.dat" in names, "solver wrote the job.dat result file")
+            check(metrics.get("deck_bytes", 0) > 0, "submitted deck was measured in bytes")
+            check(str(ccx_job.get("provenance_hash", "")).startswith("fnv1a64-"), "CalculiX job provenance digest recorded")
+            written = ", ".join(str(name) for name in names)
+            print(f"  ✓ Engine Orchestration: real CalculiX job run, exit 0, {len(names)} files written ({written}), {ccx_job.get('execution_time_ms')} ms")
+        else:
+            check(ccx_job_refused, "CalculiX job refuses without ccx (no fabricated job result)")
+            print("  ✓ Engine Orchestration: CalculiX job refused (501, no solver installed here)")
+
         mesh = None
         mesh_refused = False
         try:
