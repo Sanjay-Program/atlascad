@@ -18,6 +18,7 @@
 use crate::{calculix, gmsh, ngspice, su2};
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// Job type that submits a SPICE deck to `ngspice`.
@@ -156,6 +157,25 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
     }
 }
 
+/// Refuse a job whose engine has no installed binary.
+///
+/// An adapter's run function reports "not installed" and "the solver failed" with the same error
+/// type, so the split is made here, before anything is started: without the binary the engine is
+/// unavailable (`501`), and once it is installed a failure to start, finish or read the solver is a
+/// failed computation (`422`) rather than a missing engine.
+fn require_installed(
+    engine_id: &str,
+    executable: Option<PathBuf>,
+    hint: &str,
+) -> Result<(), ExecutionError> {
+    if executable.is_some() {
+        return Ok(());
+    }
+    Err(ExecutionError::Unsupported(format!(
+        "{engine_id} is not installed ({hint}); no solver was run"
+    )))
+}
+
 fn execute_ngspice(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
     match req.job_type.as_deref() {
         None | Some(NGSPICE_JOB_TYPE) => {}
@@ -186,8 +206,13 @@ fn execute_ngspice(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionE
         )));
     }
 
+    require_installed(
+        "ngspice",
+        ngspice::discover_executable(),
+        "put ngspice on PATH or set ATLAS_NGSPICE",
+    )?;
     let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
-    let run = ngspice::run_netlist(netlist, timeout).map_err(ExecutionError::Unsupported)?;
+    let run = ngspice::run_netlist(netlist, timeout).map_err(ExecutionError::SolverFailed)?;
     let log = tail(&run.log, MAX_LOG_BYTES);
     if run.exit_code != Some(0) {
         return Err(ExecutionError::SolverFailed(format!(
@@ -270,8 +295,13 @@ fn execute_calculix(req: &EngineJobRequest) -> Result<EngineJobResult, Execution
         ));
     }
 
+    require_installed(
+        "calculix",
+        calculix::discover_executable(),
+        "put ccx on PATH or set ATLAS_CCX",
+    )?;
     let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
-    let run = calculix::run_input_deck(deck, timeout).map_err(ExecutionError::Unsupported)?;
+    let run = calculix::run_input_deck(deck, timeout).map_err(ExecutionError::SolverFailed)?;
     let log = tail(&run.log, MAX_LOG_BYTES);
     // CalculiX reports input errors with a non-zero exit code; a `*ERROR` line in a zero-exit run
     // is still the solver rejecting part of the deck, so neither case is reported as success.
@@ -368,8 +398,13 @@ fn execute_gmsh(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionErro
         ));
     }
 
+    require_installed(
+        "gmsh",
+        gmsh::discover_executable(),
+        "put gmsh on PATH or set ATLAS_GMSH",
+    )?;
     let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
-    let run = gmsh::run_geo_script(geo, timeout).map_err(ExecutionError::Unsupported)?;
+    let run = gmsh::run_geo_script(geo, timeout).map_err(ExecutionError::SolverFailed)?;
     let log = tail(&run.log, MAX_LOG_BYTES);
     if run.exit_code != Some(0) {
         return Err(ExecutionError::SolverFailed(format!(
@@ -499,9 +534,14 @@ fn execute_su2(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         )));
     }
 
+    require_installed(
+        "su2",
+        su2::discover_executable(),
+        "put SU2_CFD on PATH or set ATLAS_SU2",
+    )?;
     let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
     let run = su2::run_config(config, mesh, &mesh_filename, timeout)
-        .map_err(ExecutionError::Unsupported)?;
+        .map_err(ExecutionError::SolverFailed)?;
     let log = tail(&run.log, MAX_LOG_BYTES);
     if run.exit_code != Some(0) {
         return Err(ExecutionError::SolverFailed(format!(
@@ -580,6 +620,23 @@ mod tests {
             parameters,
             timeout_seconds: 60,
         }
+    }
+
+    #[test]
+    fn a_missing_binary_is_unavailable_while_a_started_solver_is_a_failure() -> Result<(), String> {
+        // No binary: the engine is unavailable and nothing was started.
+        match require_installed("ngspice", None, "put ngspice on PATH or set ATLAS_NGSPICE") {
+            Err(ExecutionError::Unsupported(message)) => {
+                assert!(message.contains("not installed"), "{message}");
+                assert!(message.contains("no solver was run"), "{message}");
+                assert!(message.contains("ATLAS_NGSPICE"), "{message}");
+            }
+            other => return Err(format!("expected an unavailable engine, got {other:?}")),
+        }
+        // The binary is there, so the job proceeds and any later error is the solver's failure.
+        let found = PathBuf::from("/usr/bin/true");
+        assert_eq!(require_installed("ngspice", Some(found), "hint"), Ok(()));
+        Ok(())
     }
 
     #[test]

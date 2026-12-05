@@ -72,7 +72,8 @@ build a valid submission without guessing, and the studio's engine manager uses 
 | No job adapter / job type | `501` | `unavailable`, message names the supported job types |
 | Malformed request (missing or oversized deck) | `400` | `bad_request` |
 | The solver ran and rejected the job | `422` | `status: failed`, `error.kind: solver_failed`, the solver's own log |
-| No installed solver | `501` | `unavailable`, message names the missing binary |
+| The solver is installed but failed to start, exceeded its timeout, or could not be read | `422` | `status: failed`, `error.kind: solver_failed`, the process error |
+| No installed solver | `501` | `unavailable`, message names the missing binary and says `no solver was run` |
 
 Four engines answer today, each through its own batch entry point:
 
