@@ -126,7 +126,7 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Ten engines have a general job adapter, six through the batch entry point their own
+"run this job". Thirteen engines have a general job adapter, six through the batch entry point their own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
 `parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
 `parameters.input_deck`, `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
@@ -137,12 +137,16 @@ carrying an `epJSON` case and an optional weather file, and `openvsp` with
 run as `ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2`, `SU2_CFD`, `energyplus` or `vspscript`. The
 response carries the solver's own exit code, its log and the files the run wrote.
 
-Four library engines take their own data format rather than program text: `pandapower` with
+Seven library engines take their own data format rather than program text: `pandapower` with
 `job_type: "pandapower_network"` carrying a JSON network of buses, external grids, lines and loads;
 `epanet` with `job_type: "epanet_inp"` and `swmm` with `job_type: "swmm_inp"` carrying those
-engines' own `.inp` models; and `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string.
-Each is written to a private file and handed to the library in a separate interpreter, so the job
-carries a network or a molecule and never code.
+engines' own `.inp` models; `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string;
+`openfoam` with `job_type: "openfoam_case"` carrying a whole case directory as a JSON object of
+case-relative path to file text; `mujoco` with `job_type: "mujoco_model"` carrying an MJCF model;
+and `cantera` with `job_type: "cantera_mixture"` carrying a mechanism name, a composition and the
+state to hold fixed. Each is written to a private file (or, for OpenFOAM, a private directory) and
+handed to the library in a separate interpreter, so the job carries a network, a case, a model or a
+molecule and never code.
 
 Measured 2026-12-05 on ngspice 41:
 
@@ -152,7 +156,7 @@ Measured 2026-12-05 on ngspice 41:
 | The same deck again | Same digest and same solved values |
 | Unknown subcircuit (`X1 out 0 nope`) | `422`, `solver_failed`, exit code 1, `Error: unknown subckt: x1 out 0 nope` |
 | Deck absent or over 256 KiB | `400`, `bad_request`, before any solver starts |
-| `openfoam` (no job adapter) | `501`, `unavailable`, `no execution adapter is installed for \`openfoam\`` |
+| `occt` (no job adapter) | `501`, `unavailable`, `no execution adapter is installed for \`occt\`` |
 
 Measured 2026-12-05 on CalculiX 2.23:
 
@@ -253,6 +257,44 @@ Measured 2026-12-06 on RDKit 2026.9.2:
 | Ethanol `CCO` | `status: completed`, C2H6O, exact mass 46.0418647 Da, 3 heavy atoms, 0 rings |
 | A string RDKit cannot parse (`not a molecule`) | `422`, `solver_failed`, `RDKit could not parse 'not a molecule' as SMILES` |
 | `smiles` absent, empty, over 256 KiB, or spanning more than one line | `400`, `bad_request`, before an interpreter starts |
+
+Measured 2026-12-06 on OpenFOAM 2412 (the Couette case run to 2 s, so the run is short):
+
+| Job | Result |
+| --- | --- |
+| The adapter's own Couette case (8 files, 3,009 bytes), submitted as `openfoam_case` with `endTime 2` and `writeInterval 200` | `status: completed`, 3,660 ms, `blockMesh` then `icoFoam` both exit 0, 1,600 cells, 14 files written (`2/U` 57,943 B, `2/p` 26,910 B, `2/phi` 53,136 B, the mesh and the `2/uniform` bookkeeping), `fnv1a64-2994d55f4353e84e` |
+| The same case again | Same digest and the same file list with the same sizes |
+| `application noSuchSolver;` | `422`, `solver_failed`, `the installation has no \`noSuchSolver\` in …/bin` |
+| A case with a `../x` key | `400`, `bad_request`: the key is not a relative path inside the case directory |
+| A case with no `system/controlDict` | `400`, `bad_request`, before an interpreter starts |
+
+The case is written to a private directory, `blockMesh` runs first only when the case carries a
+`system/blockMeshDict`, and the solver is the `application` its `system/controlDict` names. The
+digest covers the submitted dictionaries, each tool's exit code and the names and sizes of the files
+written; the tool logs are excluded because `icoFoam` prints a per-step residual block with
+wall-clock timings.
+
+Measured 2026-12-06 on MuJoCo 4.0.1:
+
+| Job | Result |
+| --- | --- |
+| The adapter's free-fall model, submitted as `mujoco_model` | `status: completed`, 899 ms, `nbody` 2, `nq` 7, `nv` 6, 100,000 steps at 1e-5 s, simulated time 0.9999999999980838 s, `qpos[2]` 5.094950949999747 m against `z₀ − ½ g t²` 5.095 m, `fnv1a64-f2734ffc85717c79` |
+| The same model again | Same digest and same `qpos` |
+| `<mujoco><worldbody></mujoco>` | `422`, `solver_failed`, MuJoCo's own `ValueError: XML parse error 14` |
+| A string that is not MJCF | `400`, `bad_request`: the model must carry a `<mujoco>` element and its close |
+
+The model is stepped for one simulated second at its own `timestep`, capped at 200,000 steps, so a
+model with a coarse timestep runs fewer steps rather than for longer.
+
+Measured 2026-12-06 on Cantera 3.2.0:
+
+| Job | Result |
+| --- | --- |
+| The adapter's mixture (`gri30.yaml`, `CH4:1, O2:2, N2:7.52`, 298.15 K, 1 atm, `HP`), submitted as `cantera_mixture` | `status: completed`, 362 ms, equilibrium temperature 2,224.6173595315595 K at 101,325 Pa, density 0.1502599834960151 kg/m³, mean molar mass 27.429395166565197 g/mol, products N₂ 0.708609, H₂O 0.183493, CO₂ 0.085402, CO 0.008953, O₂ 0.004605, H₂ 0.003592, `fnv1a64-64d42265d5dabed0` |
+| The same mixture again | Same digest and same temperature |
+| A composition the mechanism does not contain (`XX:1`) | `422`, `solver_failed`, Cantera's own error text |
+| `../../etc/passwd` as the mechanism | `400`, `bad_request`: a mechanism is a name in Cantera's data directory, not a path |
+| No `composition`, or a non-positive `temperature_k` | `400`, `bad_request`, before an interpreter starts |
 
 The digest covers the submitted input and its data files. For ngspice that is every file the deck
 wrote except the log; for CalculiX it is `job.dat` and `job.frd`; for Gmsh it is the `.msh` it wrote;

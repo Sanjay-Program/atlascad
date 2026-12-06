@@ -44,7 +44,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **OpenFOAM** | `github.com/OpenFOAM/OpenFOAM-dev` / `openfoam.org` | `v11` | GPL-3.0 | C++ | Incompressible/compressible Navier-Stokes, turbulence, multiphase | Case generator + runner subprocess | **BENCHMARK ADAPTER** |
+| **OpenFOAM** | `github.com/OpenFOAM/OpenFOAM-dev` / `openfoam.org` | `v11` | GPL-3.0 | C++ | Incompressible/compressible Navier-Stokes, turbulence, multiphase | Case generator + runner subprocess | **BENCHMARK ADAPTER + job execution** (`openfoam_case`) |
 | **SU2** | `github.com/su2code/SU2` | `v8.5.0` | LGPL-2.1 | C++ | Compressible external aerodynamics, aircraft lift/drag, transonic flow | Config generator + CLI worker | **BENCHMARK ADAPTER** |
 | **Palabos** | `github.com/palabos/palabos` | `v2.3.0` | AGPL-3.0 | C++ | Lattice Boltzmann method (LBM) fluid dynamics | Isolated network service | **LICENSE_REVIEWED** |
 | **DualSPHysics** | `github.com/DualSPHysics/DualSPHysics` | `v5.2` | LGPL-3.0 | C++ / CUDA | Smoothed Particle Hydrodynamics (SPH) free-surface flow | GPU subprocess worker | **RESEARCHED** |
@@ -78,7 +78,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Cantera** | `github.com/Cantera/cantera` | `v3.0.0` | BSD-3-Clause | C++ | Chemical kinetics, thermodynamics, and transport processes | C++ / Python bridge | **BENCHMARK ADAPTER** |
+| **Cantera** | `github.com/Cantera/cantera` | `v3.0.0` | BSD-3-Clause | C++ | Chemical kinetics, thermodynamics, and transport processes | C++ / Python bridge | **BENCHMARK ADAPTER + job execution** (`cantera_mixture`) |
 | **DWSIM** | `github.com/DanWBR/dwsim` | `v9.0.5` | GPL-3.0 | C# / .NET | Chemical process flowsheet simulation and unit operations | .NET automation assembly | **Benchmark adapter** (`Automation3`) |
 | **RDKit** | `github.com/rdkit/rdkit` | `Release_2024_03_1` | BSD-3-Clause | C++ | Cheminformatics, 2D/3D molecular structure generation | C++ library / Python adapter | **BENCHMARK ADAPTER** |
 | **LAMMPS** | `github.com/lammps/lammps` | `patch_2Aug2023` | GPL-2.0 | C++ | Classical molecular dynamics simulation | CLI subprocess worker | **RESEARCHED** |
@@ -91,7 +91,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **OpenVSP** | `github.com/OpenVSP/OpenVSP` | `3.57.1` | NASA Open Source 1.3 | C++ | Parametric aircraft geometric modeling and aerodynamic evaluation | `vspscript` batch interpreter | **BENCHMARK ADAPTER + job execution** (`openvsp_script`) |
 | **JSBSim** | `github.com/JSBSim-Team/jsbsim` | `v1.2.0` | LGPL-2.1 | C++ | 6-DOF flight dynamics and control system modeling | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
-| **MuJoCo** | `github.com/google-deepmind/mujoco` | `3.1.5` | Apache-2.0 | C | High-speed multi-joint contact physics and robot dynamics | C API / Native wrapper | **BENCHMARK ADAPTER** |
+| **MuJoCo** | `github.com/google-deepmind/mujoco` | `3.1.5` | Apache-2.0 | C | High-speed multi-joint contact physics and robot dynamics | C API / Native wrapper | **BENCHMARK ADAPTER + job execution** (`mujoco_model`) |
 | **ROS 2** | `github.com/ros2/ros2` | `Iron / Jazzy` | Apache-2.0 | C++ / Python | Robot operating system, kinematic chains (URDF), workcells | URDF parser & ROS2 node bridge | **NO ADAPTER** |
 | **CARLA** | `github.com/carla-simulator/carla` | `0.9.15` | MIT | C++ / Python | Open-source autonomous driving simulator | Python client bridge | **RESEARCHED** |
 

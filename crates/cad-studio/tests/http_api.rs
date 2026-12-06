@@ -3886,9 +3886,8 @@ fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
-fn library_engine_jobs_run_submitted_networks_and_molecules()
--> Result<(), Box<dyn std::error::Error>> {
-    use atlas_engine_manager::{epanet, pandapower, rdkit, swmm};
+fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::Error>> {
+    use atlas_engine_manager::{cantera, epanet, mujoco, openfoam, pandapower, rdkit, swmm};
     let (_dir, _path, handle) = fixture("library_jobs", [40.0, 30.0, 10.0])?;
     let addr = handle.addr();
 
@@ -3898,6 +3897,9 @@ fn library_engine_jobs_run_submitted_networks_and_molecules()
         ("epanet_inp", "epanet"),
         ("swmm_inp", "swmm"),
         ("rdkit_smiles", "rdkit"),
+        ("openfoam_case", "openfoam"),
+        ("mujoco_model", "mujoco"),
+        ("cantera_mixture", "cantera"),
     ] {
         let body = format!(r#"{{"job_type":"{job_type}"}}"#);
         let template = post(addr, "/api/engines/job-template", &body)?;
@@ -4015,6 +4017,113 @@ fn library_engine_jobs_run_submitted_networks_and_molecules()
         );
         let nodes = run["metrics"]["nodes"].as_array().ok_or("nodes")?;
         assert_eq!(nodes.len(), 2, "{text}");
+    }
+
+    if openfoam::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"openfoam_case"}"#,
+        )?;
+        let template = json(&template)?;
+        let case = template["parameters"]["case"].as_str().ok_or("case")?;
+        // The template is the full 20 s Couette run; 2 s proves the same case runs.
+        let mut files: serde_json::Map<String, serde_json::Value> = serde_json::from_str(case)?;
+        let control = files
+            .get("system/controlDict")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("controlDict")?
+            .replace("endTime         20;", "endTime         2;")
+            .replace("writeInterval   1000;", "writeInterval   200;");
+        files.insert(
+            "system/controlDict".to_string(),
+            serde_json::Value::String(control),
+        );
+        let request_body = serde_json::json!({
+            "engine_id": "openfoam",
+            "job_type": "openfoam_case",
+            "parameters": { "case": serde_json::Value::Object(files).to_string() }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["application"], "icoFoam");
+        assert_eq!(run["metrics"]["cells"].as_u64(), Some(1600));
+        assert!(
+            run["metrics"]["files"]
+                .as_array()
+                .is_some_and(|files| files.iter().any(|file| file["name"] == "2/U")),
+            "the run must have written a field: {text}"
+        );
+        // A case that names a solver the installation does not have fails rather than passing.
+        let unknown_solver = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"openfoam","job_type":"openfoam_case","parameters":{"case":"{\"system/controlDict\": \"application noSuchSolver;\"}"}}"#,
+        )?;
+        assert_eq!(unknown_solver.status, 422);
+    }
+
+    if mujoco::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"mujoco_model"}"#,
+        )?;
+        let template = json(&template)?;
+        let model = template["parameters"]["model"].as_str().ok_or("model")?;
+        let request_body = serde_json::json!({
+            "engine_id": "mujoco",
+            "job_type": "mujoco_model",
+            "parameters": { "model": model }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["nq"].as_u64(), Some(7));
+        let height = run["metrics"]["qpos"][2].as_f64().ok_or("qpos")?;
+        assert!((height - 5.095).abs() < 0.05, "{height}");
+        // A model the compiler rejects is the solver failing the job.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"mujoco","job_type":"mujoco_model","parameters":{"model":"<mujoco><worldbody></mujoco>"}}"#,
+        )?;
+        assert_eq!(rejected.status, 422);
+    }
+
+    if cantera::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"cantera_mixture"}"#,
+        )?;
+        let template = json(&template)?;
+        let mixture = template["parameters"]["mixture"]
+            .as_str()
+            .ok_or("mixture")?;
+        let request_body = serde_json::json!({
+            "engine_id": "cantera",
+            "job_type": "cantera_mixture",
+            "parameters": { "mixture": mixture }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        let temperature = run["metrics"]["final_temperature_k"]
+            .as_f64()
+            .ok_or("final_temperature_k")?;
+        assert!((2000.0..2600.0).contains(&temperature), "{temperature}");
+        // A composition the mechanism does not contain is the solver failing the job.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"cantera","job_type":"cantera_mixture","parameters":{"mixture":"{\"mechanism\": \"gri30.yaml\", \"temperature_k\": 300, \"composition\": \"XX:1\"}"}}"#,
+        )?;
+        assert_eq!(rejected.status, 422);
     }
 
     if rdkit::available().is_some() {
@@ -4385,10 +4494,13 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         contracted,
         [
             "calculix",
+            "cantera",
             "energyplus",
             "epanet",
             "gmsh",
+            "mujoco",
             "ngspice",
+            "openfoam",
             "openvsp",
             "pandapower",
             "rdkit",

@@ -104,14 +104,14 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
   and runs a submitted `openvsp_script`; engines without an adapter still answer `501` with the
   same message. A solver that is installed but times out answers `422` rather than `501`, since the
   job did start.
-- **Remaining risk:** twenty-one engines have a real benchmarked adapter and ten execute
+- **Remaining risk:** twenty-one engines have a real benchmarked adapter and thirteen execute
   submitted jobs — six through program text (ngspice, CalculiX, Gmsh, SU2, EnergyPlus, OpenVSP)
-  and four through the engine's own data format (a pandapower JSON network, EPANET and SWMM `.inp`
-  models, an RDKit SMILES string). `/api/engines` now publishes their `job_contracts` (job type plus the
+  and seven through the engine's own data format (a pandapower JSON network, EPANET and SWMM `.inp`
+  models, an RDKit SMILES string, an OpenFOAM case directory, an MJCF model and a Cantera mixture). `/api/engines` now publishes their `job_contracts` (job type plus the
   parameter names the adapter reads, marking an optional one) and the engine manager builds its
-  run actions from them: **Run Job** is enabled only for those ten engines, and opens a submission form holding the input the adapter's tests
+  run actions from them: **Run Job** is enabled only for those thirteen engines, and opens a submission form holding the input the adapter's tests
   run, so a studio action submits a job the server actually executes and the console prints the
-  solver's own log, warnings and digest. Run actions on the other fourteen engines are disabled and
+  solver's own log, warnings and digest. Run actions on the other eleven engines are disabled and
   name the reason; a request that bypasses the UI still receives `501`. The form is filled from
   `POST /api/engines/job-template`, which builds a starter input from the active document where the
   job type maps geometry: a Gmsh `.geo` box over the model's axis-aligned bounds and an OpenVSP

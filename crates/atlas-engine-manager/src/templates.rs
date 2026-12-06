@@ -21,10 +21,10 @@
 //! that would not be an invention, so their form keeps the adapter's example text.
 
 use crate::execution::{
-    ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE,
-    RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
+    CANTERA_JOB_TYPE, ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, MUJOCO_JOB_TYPE,
+    OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
 };
-use crate::{energyplus, epanet, pandapower, rdkit, swmm};
+use crate::{cantera, energyplus, epanet, mujoco, openfoam, pandapower, rdkit, swmm};
 use serde::Serialize;
 
 /// Every job type this module can start a form with.
@@ -36,6 +36,9 @@ const SUPPORTED_TEMPLATES: &[&str] = &[
     EPANET_JOB_TYPE,
     SWMM_JOB_TYPE,
     RDKIT_JOB_TYPE,
+    OPENFOAM_JOB_TYPE,
+    MUJOCO_JOB_TYPE,
+    CANTERA_JOB_TYPE,
 ];
 
 /// The document's axis-aligned bounds, in millimetres.
@@ -145,6 +148,9 @@ pub fn template(
         EPANET_JOB_TYPE => Ok(epanet_network()),
         SWMM_JOB_TYPE => Ok(swmm_network()),
         RDKIT_JOB_TYPE => Ok(rdkit_smiles()),
+        OPENFOAM_JOB_TYPE => Ok(openfoam_case()),
+        MUJOCO_JOB_TYPE => Ok(mujoco_model()),
+        CANTERA_JOB_TYPE => Ok(cantera_mixture()),
         other => Err(TemplateError::Unsupported(other.to_string())),
     }
 }
@@ -363,6 +369,77 @@ pub fn rdkit_smiles() -> Template {
     }
 }
 
+/// The whole OpenFOAM case the adapter is benchmarked with, as a JSON map of path to file text.
+///
+/// An OpenFOAM job is a case directory, so the template carries every dictionary the verified run
+/// uses rather than an empty shell; a solid has no honest mapping to a set of case files.
+#[must_use]
+pub fn openfoam_case() -> Template {
+    let files: serde_json::Map<String, serde_json::Value> = openfoam::example_case()
+        .into_iter()
+        .map(|(path, text)| (path, serde_json::Value::String(text)))
+        .collect();
+    let text = serde_json::to_string_pretty(&files).unwrap_or_else(|_| "{}".to_string());
+    Template {
+        engine_id: "openfoam",
+        job_type: OPENFOAM_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter { name: "case", text }],
+        notes: vec![
+            "This is the planar Couette case the OpenFOAM adapter is benchmarked with: a 100 mm \
+             × 10 mm channel, a moving top wall and `icoFoam` to 20 s."
+                .to_string(),
+            "A CAD solid has no mesh, boundary conditions or solver settings, so the text is a \
+             verified starting point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
+/// The MJCF model the MuJoCo adapter drops from a known height.
+#[must_use]
+pub fn mujoco_model() -> Template {
+    Template {
+        engine_id: "mujoco",
+        job_type: MUJOCO_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "model",
+            text: mujoco::example_model().to_string(),
+        }],
+        notes: vec![
+            "This is the free-fall model the MuJoCo adapter is benchmarked with: one body with a \
+             free joint 10 m above the ground, stepped at 1e-5 s."
+                .to_string(),
+            "A CAD solid carries no joints, inertias or actuators, so the text is a verified \
+             starting point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
+/// The mixture the Cantera adapter equilibrates: stoichiometric methane in air.
+#[must_use]
+pub fn cantera_mixture() -> Template {
+    Template {
+        engine_id: "cantera",
+        job_type: CANTERA_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "mixture",
+            text: cantera::example_mixture().to_string(),
+        }],
+        notes: vec![
+            "This is the mixture the Cantera adapter is benchmarked with: `gri30.yaml`, methane and \
+             air, equilibrated at constant enthalpy and pressure."
+                .to_string(),
+            "A CAD solid has no chemical composition, so the text is a verified starting point, \
+             not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
 /// Compact fixed-precision number for solver scripts: no exponent, no trailing zeros.
 fn quantity(value: f64) -> String {
     let rounded = (value * 1e6).round() / 1e6;
@@ -481,6 +558,9 @@ mod tests {
             (EPANET_JOB_TYPE, "epanet", "network"),
             (SWMM_JOB_TYPE, "swmm", "network"),
             (RDKIT_JOB_TYPE, "rdkit", "smiles"),
+            (OPENFOAM_JOB_TYPE, "openfoam", "case"),
+            (MUJOCO_JOB_TYPE, "mujoco", "model"),
+            (CANTERA_JOB_TYPE, "cantera", "mixture"),
         ] {
             let template = template(job_type, "studio", None).map_err(|_| "template")?;
             assert_eq!(template.engine_id, engine_id, "{job_type}");
@@ -523,6 +603,19 @@ mod tests {
                 .text,
             "c1ccccc1"
         );
+        // The OpenFOAM template is a whole case directory, keyed by path.
+        let openfoam = template(OPENFOAM_JOB_TYPE, "studio", None).map_err(|_| "template")?;
+        let case: serde_json::Value = serde_json::from_str(&openfoam.parameters[0].text)?;
+        let files = case.as_object().ok_or("a case is a JSON object")?;
+        assert!(files.contains_key("system/controlDict"), "{files:?}");
+        assert!(files.contains_key("system/blockMeshDict"), "{files:?}");
+        assert!(files.contains_key("0/U"), "{files:?}");
+        // The MuJoCo template is the MJCF the adapter runs, and the Cantera one the mixture.
+        let mujoco = template(MUJOCO_JOB_TYPE, "studio", None).map_err(|_| "template")?;
+        assert!(mujoco.parameters[0].text.contains("<mujoco>"), "{mujoco:?}");
+        let cantera = template(CANTERA_JOB_TYPE, "studio", None).map_err(|_| "template")?;
+        let mixture: serde_json::Value = serde_json::from_str(&cantera.parameters[0].text)?;
+        assert!(mixture.get("composition").is_some(), "{mixture}");
         Ok(())
     }
 

@@ -218,12 +218,215 @@ pub fn run_couette_benchmark(timeout: Duration) -> Result<OpenFoamBenchmark, Str
     Ok(benchmark)
 }
 
+/// One OpenFOAM tool a submitted case ran, with the log it wrote.
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenFoamToolRun {
+    pub tool: String,
+    pub exit_code: Option<i32>,
+    /// The tool's own output, as written to `log.<tool>`.
+    pub log: String,
+}
+
+/// A file the case wrote, relative to the case directory.
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenFoamFile {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// Verified result of one submitted OpenFOAM case.
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenFoamJob {
+    pub solver_version: String,
+    pub prefix: String,
+    /// The solver named by `system/controlDict`'s `application` entry.
+    pub application: String,
+    /// `blockMesh` first when the case carries a `system/blockMeshDict`, then the application.
+    pub tools: Vec<OpenFoamToolRun>,
+    /// Cells `blockMesh` reported, when the case meshed itself.
+    pub cells: Option<u64>,
+    /// Files the run wrote, excluding the submitted ones and the tool logs.
+    pub files: Vec<OpenFoamFile>,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted dictionaries, each tool's exit code and the output file sizes.
+    pub provenance_hash: String,
+}
+
+/// The solver a `controlDict` names in its `application` entry.
+#[must_use]
+pub fn application(control_dict: &str) -> Option<String> {
+    control_dict.lines().find_map(|line| {
+        // `application pisoFoam;   // the solver` keeps its trailing comment out of the name.
+        let line = line.split("//").next().unwrap_or(line).trim();
+        let rest = line.strip_prefix("application")?.trim();
+        let value = rest
+            .strip_suffix(';')
+            .or_else(|| rest.split(';').next())
+            .unwrap_or(rest)
+            .trim();
+        (!value.is_empty() && !value.starts_with('{')).then(|| value.to_string())
+    })
+}
+
+/// Whether `path` is a plain relative path inside the case directory.
+///
+/// A submitted case names its own files, so a path that is absolute or contains `..` would write
+/// outside the job directory; such a key is refused before anything is created.
+#[must_use]
+pub fn is_case_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// The case dictionaries the benchmark runs, keyed by their path inside the case.
+#[must_use]
+pub fn example_case() -> Vec<(String, String)> {
+    case_files()
+        .into_iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect()
+}
+
+/// Write a submitted case, mesh it when it carries a `blockMeshDict`, run its application and
+/// report what the tools wrote.
+///
+/// The case is exactly what a caller would run by hand: the subdirectories and dictionaries of an
+/// OpenFOAM case, with `system/controlDict` naming the solver. Nothing is added to it but the tool
+/// logs, and the run happens in a private directory that is removed afterwards.
+pub fn run_case(files: &[(String, String)], timeout: Duration) -> Result<OpenFoamJob, String> {
+    let prefix = find_prefix().ok_or(
+        "OpenFOAM is not installed: set ATLAS_OPENFOAM to its prefix or put icoFoam on PATH",
+    )?;
+    let version = read_version(&prefix)?;
+    let control_dict = files
+        .iter()
+        .find(|(path, _)| path == "system/controlDict")
+        .map(|(_, text)| text.as_str())
+        .ok_or("the case has no system/controlDict: an OpenFOAM case is run by its controlDict")?;
+    let application = application(control_dict).ok_or(
+        "system/controlDict does not name an application, for example `application icoFoam;`",
+    )?;
+    if !is_case_path(&application) || application.contains('/') {
+        return Err(format!(
+            "the application `{application}` is not a bare tool name; it must name a program in the OpenFOAM installation"
+        ));
+    }
+    if !prefix.join("bin").join(&application).is_file() {
+        return Err(format!(
+            "the installation has no `{application}` in {}/bin",
+            prefix.display()
+        ));
+    }
+
+    let started = Instant::now();
+    let workspace = std::env::temp_dir().join(format!(
+        "atlas-openfoam-job-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    for (relative, contents) in files {
+        if !is_case_path(relative) {
+            let _ = fs::remove_dir_all(&workspace);
+            return Err(format!(
+                "the case file `{relative}` is not a relative path inside the case directory"
+            ));
+        }
+        let path = workspace.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {relative}'s directory: {error}"))?;
+        }
+        fs::write(&path, contents).map_err(|error| format!("cannot write {relative}: {error}"))?;
+    }
+
+    let mut tools = Vec::new();
+    if files.iter().any(|(path, _)| path == "system/blockMeshDict") {
+        tools.push(run_tool(&prefix, "blockMesh", &workspace, timeout)?);
+    }
+    tools.push(run_tool(&prefix, &application, &workspace, timeout)?);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let submitted: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    let mut written = Vec::new();
+    collect_files(&workspace, &workspace, &mut written)
+        .map_err(|error| format!("cannot list the case's files: {error}"))?;
+    let files_written: Vec<OpenFoamFile> = written
+        .into_iter()
+        .filter(|(name, _)| !submitted.contains(&name.as_str()) && !name.starts_with("log."))
+        .map(|(name, bytes)| OpenFoamFile { name, bytes })
+        .collect();
+    let cells = tools
+        .iter()
+        .find(|run| run.tool == "blockMesh")
+        .and_then(|run| cell_count(&run.log));
+
+    // The logs carry wall-clock timings and the mesh files are large, so the digest covers the
+    // submitted dictionaries, each tool's exit code and the names and sizes of the files written.
+    let tool_lines: Vec<String> = tools
+        .iter()
+        .map(|run| format!("{}={:?}", run.tool, run.exit_code))
+        .collect();
+    let file_lines: Vec<String> = files_written
+        .iter()
+        .map(|file| format!("{}={}", file.name, file.bytes))
+        .collect();
+    let mut digests: Vec<&[u8]> = files.iter().map(|(_, text)| text.as_bytes()).collect();
+    digests.extend(tool_lines.iter().map(String::as_bytes));
+    digests.extend(file_lines.iter().map(String::as_bytes));
+    let provenance_hash = provenance(&digests);
+
+    let _ = fs::remove_dir_all(&workspace);
+    Ok(OpenFoamJob {
+        solver_version: version,
+        prefix: prefix.display().to_string(),
+        application,
+        tools,
+        cells,
+        files: files_written,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash,
+    })
+}
+
+/// `nCells: 1600` from `blockMesh`'s log.
+fn cell_count(log: &str) -> Option<u64> {
+    log.lines().find_map(|line| {
+        let rest = line.split("nCells:").nth(1)?;
+        rest.split_whitespace().next()?.parse().ok()
+    })
+}
+
+/// Every file under `root`, as a path relative to `base` and its length.
+fn collect_files(base: &Path, root: &Path, into: &mut Vec<(String, u64)>) -> std::io::Result<()> {
+    let mut entries: Vec<_> = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            collect_files(base, &path, into)?;
+        } else if let Ok(relative) = path.strip_prefix(base) {
+            into.push((relative.to_string_lossy().into_owned(), metadata.len()));
+        }
+    }
+    Ok(())
+}
+
 /// Run one OpenFOAM tool with `WM_PROJECT_DIR` set, so no activated shell is required.
 ///
 /// The tool's output goes to `log.<tool>` inside the case rather than to a pipe: `icoFoam` prints
 /// a residual block per time step, which overflows a pipe buffer and would block the solver
 /// before it could finish.
-fn run_tool(prefix: &Path, tool: &str, case: &Path, timeout: Duration) -> Result<(), String> {
+fn run_tool(
+    prefix: &Path,
+    tool: &str,
+    case: &Path,
+    timeout: Duration,
+) -> Result<OpenFoamToolRun, String> {
     let log_path = case.join(format!("log.{tool}"));
     let log = fs::File::create(&log_path)
         .map_err(|error| format!("cannot create {tool}'s log: {error}"))?;
@@ -260,11 +463,15 @@ fn run_tool(prefix: &Path, tool: &str, case: &Path, timeout: Duration) -> Result
             Err(error) => return Err(format!("cannot wait for {tool}: {error}")),
         }
     };
+    let log_text = fs::read_to_string(&log_path).unwrap_or_default();
     if status.success() {
-        return Ok(());
+        return Ok(OpenFoamToolRun {
+            tool: tool.to_string(),
+            exit_code: status.code(),
+            log: log_text,
+        });
     }
-    let tail = fs::read_to_string(&log_path).unwrap_or_default();
-    let message = tail
+    let message = log_text
         .lines()
         .rev()
         .find(|line| !line.trim().is_empty())
@@ -523,6 +730,87 @@ mod tests {
         assert_eq!(format_time(20.0), "20");
         assert_eq!(format_time(0.5), "0.5");
         Ok(())
+    }
+
+    #[test]
+    fn a_control_dict_names_its_application() {
+        assert_eq!(
+            application("application icoFoam;\n"),
+            Some("icoFoam".into())
+        );
+        assert_eq!(
+            application("\napplication     pisoFoam;   // solver\n"),
+            Some("pisoFoam".into())
+        );
+        assert_eq!(application("// application prose\n"), None);
+        assert_eq!(application("application;\n"), None);
+        assert_eq!(application("startFrom startTime;\n"), None);
+    }
+
+    #[test]
+    fn case_paths_stay_inside_the_case_directory() {
+        assert!(is_case_path("system/controlDict"));
+        assert!(is_case_path("0/U"));
+        assert!(!is_case_path(""));
+        assert!(!is_case_path("/etc/passwd"));
+        assert!(!is_case_path("../escape"));
+        assert!(!is_case_path("system/../../escape"));
+        assert!(!is_case_path("system//controlDict"));
+        assert!(!is_case_path("system\\controlDict"));
+    }
+
+    #[test]
+    fn a_submitted_case_meshes_and_solves() -> Result<(), Box<dyn std::error::Error>> {
+        if available().is_none() {
+            eprintln!("SKIP: OpenFOAM is not installed in this environment");
+            return Ok(());
+        }
+        // The benchmark's own case, run to 2 s instead of 20: the same dictionaries, a shorter job.
+        let files: Vec<(String, String)> = example_case()
+            .into_iter()
+            .map(|(path, text)| {
+                let text = if path == "system/controlDict" {
+                    text.replace("endTime         20;", "endTime         2;")
+                        .replace("writeInterval   1000;", "writeInterval   200;")
+                } else {
+                    text
+                };
+                (path, text)
+            })
+            .collect();
+        let job = run_case(&files, Duration::from_secs(300)).map_err(std::io::Error::other)?;
+        assert_eq!(job.application, "icoFoam");
+        assert_eq!(job.tools.len(), 2, "blockMesh then icoFoam");
+        assert_eq!(job.tools[0].tool, "blockMesh");
+        assert_eq!(job.tools[1].exit_code, Some(0));
+        assert_eq!(job.cells, Some(1600));
+        let names: Vec<&str> = job.files.iter().map(|file| file.name.as_str()).collect();
+        assert!(names.contains(&"2/U"), "written: {names:?}");
+        assert!(
+            !names.iter().any(|name| name.starts_with("log.")),
+            "the tool logs are excluded: {names:?}"
+        );
+        assert!(job.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_case_without_a_control_dict_or_with_a_bad_path_is_refused() {
+        let refusal = run_case(&[("0/U".into(), "".into())], Duration::from_secs(5));
+        assert!(refusal.map(|_| ()).err().is_some());
+        let control = example_case()
+            .into_iter()
+            .find(|(path, _)| path == "system/controlDict")
+            .map(|(_, text)| text)
+            .unwrap_or_default();
+        let escape = run_case(
+            &[
+                ("system/controlDict".into(), control),
+                ("../x".into(), "".into()),
+            ],
+            Duration::from_secs(5),
+        );
+        assert!(escape.map(|_| ()).err().is_some());
     }
 
     #[test]

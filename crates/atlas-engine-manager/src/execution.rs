@@ -14,15 +14,20 @@
 //! running `ngspice`, `ccx`, `gmsh`, `SU2_CFD`, `energyplus` or `vspscript` on the same files by
 //! hand.
 //!
-//! Four library engines have a general *data* entry point instead of a program: pandapower takes a
-//! JSON network, EPANET and SWMM take their own `.inp` model files and RDKit takes a SMILES string.
-//! Those jobs carry a network or a molecule, never code, and the engine's own parser decides
-//! whether the input describes one. It is behind the same defences as
+//! Seven library engines have a general *data* entry point instead of a program: pandapower takes a
+//! JSON network, EPANET and SWMM take their own `.inp` model files, RDKit takes a SMILES string,
+//! OpenFOAM takes a whole case directory (a map of relative path to file text), MuJoCo takes an
+//! MJCF model and Cantera takes a mixture specification. Those jobs carry a network, a case, a
+//! model or a molecule, never code, and the engine's own parser decides whether the input
+//! describes one. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
-use crate::{calculix, energyplus, epanet, gmsh, ngspice, openvsp, pandapower, rdkit, su2, swmm};
+use crate::{
+    calculix, cantera, energyplus, epanet, gmsh, mujoco, ngspice, openfoam, openvsp, pandapower,
+    rdkit, su2, swmm,
+};
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -48,6 +53,12 @@ pub const EPANET_JOB_TYPE: &str = "epanet_inp";
 pub const SWMM_JOB_TYPE: &str = "swmm_inp";
 /// Job type that submits a SMILES string and reads RDKit's descriptors for the molecule.
 pub const RDKIT_JOB_TYPE: &str = "rdkit_smiles";
+/// Job type that submits an OpenFOAM case (a map of case-relative path to file text) and runs it.
+pub const OPENFOAM_JOB_TYPE: &str = "openfoam_case";
+/// Job type that submits an MJCF model and steps it for one simulated second.
+pub const MUJOCO_JOB_TYPE: &str = "mujoco_model";
+/// Job type that submits a mixture specification and equilibrates it with Cantera.
+pub const CANTERA_JOB_TYPE: &str = "cantera_mixture";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -159,6 +170,21 @@ const RDKIT_SMILES_PARAMETER: &[JobParameter] = &[JobParameter {
     label: "A molecule in SMILES notation",
     required: true,
 }];
+const OPENFOAM_CASE_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "case",
+    label: "An OpenFOAM case as JSON: case-relative file path to file text",
+    required: true,
+}];
+const MUJOCO_MODEL_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "model",
+    label: "An MJCF model, in MuJoCo's XML format",
+    required: true,
+}];
+const CANTERA_MIXTURE_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "mixture",
+    label: "A mixture as JSON: mechanism, temperature_k, pressure_atm, composition, equilibrium",
+    required: true,
+}];
 
 /// The job an engine's adapter accepts, `None` when it has no job adapter.
 #[must_use]
@@ -204,6 +230,18 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: RDKIT_JOB_TYPE,
             parameters: RDKIT_SMILES_PARAMETER,
         }),
+        "openfoam" => Some(JobContract {
+            job_type: OPENFOAM_JOB_TYPE,
+            parameters: OPENFOAM_CASE_PARAMETER,
+        }),
+        "mujoco" => Some(JobContract {
+            job_type: MUJOCO_JOB_TYPE,
+            parameters: MUJOCO_MODEL_PARAMETER,
+        }),
+        "cantera" => Some(JobContract {
+            job_type: CANTERA_JOB_TYPE,
+            parameters: CANTERA_MIXTURE_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -222,6 +260,9 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "epanet" => &[EPANET_JOB_TYPE],
         "swmm" => &[SWMM_JOB_TYPE],
         "rdkit" => &[RDKIT_JOB_TYPE],
+        "openfoam" => &[OPENFOAM_JOB_TYPE],
+        "mujoco" => &[MUJOCO_JOB_TYPE],
+        "cantera" => &[CANTERA_JOB_TYPE],
         _ => &[],
     }
 }
@@ -243,6 +284,9 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "epanet" => execute_epanet(req),
         "swmm" => execute_swmm(req),
         "rdkit" => execute_rdkit(req),
+        "openfoam" => execute_openfoam(req),
+        "mujoco" => execute_mujoco(req),
+        "cantera" => execute_cantera(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -1106,6 +1150,263 @@ fn execute_rdkit(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionErr
     })
 }
 
+/// Largest submitted OpenFOAM case accepted, across all its files.
+pub const MAX_CASE_BYTES: usize = 1024 * 1024;
+/// Most files a submitted OpenFOAM case may carry.
+pub const MAX_CASE_FILES: usize = 64;
+
+fn execute_openfoam(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "openfoam", OPENFOAM_JOB_TYPE)?;
+    let case = submitted_text(
+        req,
+        "case",
+        "the case files, as a JSON object of case-relative path to file text",
+    )?;
+    let parsed: Value = serde_json::from_str(case).map_err(|error| {
+        ExecutionError::Invalid(format!(
+            "parameters.case is not JSON: {error}; it must map each case file's path to its text"
+        ))
+    })?;
+    let object = parsed.as_object().ok_or_else(|| {
+        ExecutionError::Invalid(
+            "parameters.case must be a JSON object of case-relative paths to file text".to_string(),
+        )
+    })?;
+    if object.len() > MAX_CASE_FILES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.case carries {} files; the limit is {MAX_CASE_FILES}",
+            object.len()
+        )));
+    }
+    let mut files: Vec<(String, String)> = Vec::with_capacity(object.len());
+    let mut total = 0_usize;
+    for (path, value) in object {
+        let text = value.as_str().ok_or_else(|| {
+            ExecutionError::Invalid(format!(
+                "parameters.case.{path} must be the file's text, as a string"
+            ))
+        })?;
+        if !openfoam::is_case_path(path) {
+            return Err(ExecutionError::Invalid(format!(
+                "parameters.case names `{path}`, which is not a relative path inside the case \
+                 directory"
+            )));
+        }
+        if text.len() > MAX_NETLIST_BYTES {
+            return Err(ExecutionError::Invalid(format!(
+                "parameters.case.{path} is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+                text.len()
+            )));
+        }
+        total += text.len();
+        files.push((path.clone(), text.to_string()));
+    }
+    if total > MAX_CASE_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.case is {total} bytes across its files; the limit is {MAX_CASE_BYTES}"
+        )));
+    }
+    if !files.iter().any(|(path, _)| path == "system/controlDict") {
+        return Err(ExecutionError::Invalid(
+            "parameters.case has no system/controlDict: an OpenFOAM case is run by its controlDict"
+                .to_string(),
+        ));
+    }
+
+    require_installed(
+        "openfoam",
+        openfoam::available().map(|(executable, _)| executable),
+        "set ATLAS_OPENFOAM to the installation prefix",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = openfoam::run_case(&files, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    let tools: Vec<Value> = run
+        .tools
+        .iter()
+        .map(|tool| {
+            json!({
+                "tool": tool.tool,
+                "exit_code": tool.exit_code,
+                "log_bytes": tool.log.len(),
+            })
+        })
+        .collect();
+    let log = run
+        .tools
+        .last()
+        .map(|tool| tail(&tool.log, MAX_LOG_BYTES))
+        .unwrap_or_default();
+    let mut warnings = Vec::new();
+    if run.files.is_empty() {
+        warnings.push("the case wrote no files: its solver only printed to the log".to_string());
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": OPENFOAM_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "prefix": run.prefix,
+            "application": run.application,
+            "tool_runs": tools,
+            "cells": run.cells,
+            "files": run.files,
+            "case_bytes": total,
+            "case_files": files.len(),
+            "log": log,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+fn execute_mujoco(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "mujoco", MUJOCO_JOB_TYPE)?;
+    let model = submitted_text(req, "model", "the MJCF model to simulate")?;
+    if !model.contains("<mujoco") || !model.contains("</mujoco>") {
+        return Err(ExecutionError::Invalid(
+            "parameters.model is not an MJCF model: it must carry a `<mujoco>` element with its \
+             `</mujoco>` close"
+                .to_string(),
+        ));
+    }
+
+    require_installed(
+        "mujoco",
+        mujoco::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with mujoco installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = mujoco::run_model(model, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": MUJOCO_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "model_bytes": model.len(),
+            "nbody": run.nbody,
+            "nq": run.nq,
+            "nv": run.nv,
+            "timestep_s": run.timestep_s,
+            "steps": run.steps,
+            "simulation_time_s": run.simulation_time_s,
+            "qpos": run.qpos,
+            "qvel": run.qvel,
+            "log": tail(&run.log, MAX_LOG_BYTES),
+        }),
+        error_message: None,
+        warnings: log_warnings(&run.log),
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+fn execute_cantera(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "cantera", CANTERA_JOB_TYPE)?;
+    let mixture = submitted_text(
+        req,
+        "mixture",
+        "the mixture, as JSON with a mechanism, temperature, composition and equilibrium mode",
+    )?;
+    let parsed: Value = serde_json::from_str(mixture).map_err(|error| {
+        ExecutionError::Invalid(format!(
+            "parameters.mixture is not JSON: {error}; see cantera::example_mixture for the format"
+        ))
+    })?;
+    let mechanism = parsed
+        .get("mechanism")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExecutionError::Invalid(
+                "parameters.mixture.mechanism is required: a mechanism file the installation ships, \
+                 for example `gri30.yaml`"
+                    .to_string(),
+            )
+        })?;
+    // A mechanism is a name in Cantera's own data directory, never a path: a caller cannot point
+    // the library at a file outside it.
+    if mechanism.contains('/') || mechanism.contains("..") || !mechanism.contains('.') {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.mixture.mechanism `{mechanism}` is not a mechanism file name"
+        )));
+    }
+    if parsed
+        .get("composition")
+        .and_then(Value::as_str)
+        .is_none_or(|composition| composition.trim().is_empty())
+    {
+        return Err(ExecutionError::Invalid(
+            "parameters.mixture.composition is required, in Cantera's notation (`CH4:1, O2:2`)"
+                .to_string(),
+        ));
+    }
+    let temperature = parsed.get("temperature_k").and_then(Value::as_f64);
+    if !temperature.is_some_and(|value| value > 0.0) {
+        return Err(ExecutionError::Invalid(
+            "parameters.mixture.temperature_k is required and must be positive".to_string(),
+        ));
+    }
+    if parsed
+        .get("pressure_atm")
+        .and_then(Value::as_f64)
+        .is_some_and(|value| value <= 0.0)
+    {
+        return Err(ExecutionError::Invalid(
+            "parameters.mixture.pressure_atm must be positive".to_string(),
+        ));
+    }
+    if let Some(mode) = parsed.get("equilibrium").and_then(Value::as_str)
+        && !["TP", "HP", "SP", "TV"].contains(&mode.to_uppercase().as_str())
+    {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.mixture.equilibrium `{mode}` is not one of TP, HP, SP or TV"
+        )));
+    }
+
+    require_installed(
+        "cantera",
+        cantera::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with cantera installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = cantera::run_mixture(mixture, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": CANTERA_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "mixture_bytes": mixture.len(),
+            "mechanism": run.mechanism,
+            "equilibrium": run.equilibrium,
+            "temperature_k": run.temperature_k,
+            "pressure_pa": run.pressure_pa,
+            "final_temperature_k": run.final_temperature_k,
+            "final_pressure_pa": run.final_pressure_pa,
+            "density_kg_m3": run.density_kg_m3,
+            "mean_molecular_weight": run.mean_molecular_weight,
+            "mole_fractions": run.mole_fractions,
+            "log": tail(&run.log, MAX_LOG_BYTES),
+        }),
+        error_message: None,
+        warnings: log_warnings(&run.log),
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 /// Warnings a library engine's own stdout raised: truncated, or silent when nothing came back.
 fn log_warnings(log: &str) -> Vec<String> {
     if log.len() > MAX_LOG_BYTES {
@@ -1283,6 +1584,9 @@ mod tests {
             "epanet",
             "swmm",
             "rdkit",
+            "openfoam",
+            "mujoco",
+            "cantera",
         ] {
             let contract = contract(engine_id)
                 .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
@@ -1333,20 +1637,20 @@ mod tests {
             contract("openvsp").is_some_and(|c| c.parameters[0].required),
             "the script is required"
         );
-        assert!(contract("openfoam").is_none());
+        assert!(contract("occt").is_none());
         assert!(
-            supported_job_types("openfoam").is_empty(),
-            "an engine without an adapter must not advertise a job type"
+            supported_job_types("occt").is_empty(),
+            "an engine without a job adapter must not advertise a job type"
         );
         Ok(())
     }
 
     #[test]
     fn an_engine_without_a_job_adapter_refuses() -> Result<(), String> {
-        match execute(&request("openfoam", Some("steady_state"), json!({}))) {
+        match execute(&request("occt", Some("steady_state"), json!({}))) {
             Err(ExecutionError::Unsupported(message)) => {
                 assert!(message.contains("no execution adapter"), "{message}");
-                assert!(message.contains("openfoam"), "{message}");
+                assert!(message.contains("occt"), "{message}");
             }
             other => return Err(format!("expected an explicit refusal, got {other:?}")),
         }
@@ -1969,6 +2273,196 @@ mod tests {
             }
             other => Err(format!("expected a solver failure, got {other:?}")),
         }
+    }
+
+    /// The benchmark's Couette case, run to 2 s: the same dictionaries, a shorter job.
+    fn short_openfoam_case() -> Value {
+        let files: serde_json::Map<String, Value> = openfoam::example_case()
+            .into_iter()
+            .map(|(path, text)| {
+                let text = if path == "system/controlDict" {
+                    text.replace("endTime         20;", "endTime         2;")
+                        .replace("writeInterval   1000;", "writeInterval   200;")
+                } else {
+                    text
+                };
+                (path, Value::String(text))
+            })
+            .collect();
+        Value::Object(files)
+    }
+
+    #[test]
+    fn a_case_or_model_or_mixture_that_is_not_one_is_refused_before_a_solver_runs()
+    -> Result<(), String> {
+        // A case is a JSON object of case-relative paths, and it must carry its controlDict.
+        match execute(&request(
+            "openfoam",
+            Some(OPENFOAM_JOB_TYPE),
+            json!({ "case": "system/controlDict" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("not JSON"), "{message}")
+            }
+            other => return Err(format!("expected an invalid case, got {other:?}")),
+        }
+        match execute(&request(
+            "openfoam",
+            Some(OPENFOAM_JOB_TYPE),
+            json!({ "case": "[\"system/controlDict\"]" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("JSON object"), "{message}");
+            }
+            other => return Err(format!("expected a non-object case, got {other:?}")),
+        }
+        match execute(&request(
+            "openfoam",
+            Some(OPENFOAM_JOB_TYPE),
+            json!({ "case": "{\"0/U\": \"internalField uniform (0 0 0);\"}" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("controlDict"), "{message}");
+            }
+            other => return Err(format!("expected a controlDict refusal, got {other:?}")),
+        }
+        // A case path may not leave the job directory.
+        let mut escaped: serde_json::Map<String, Value> = serde_json::Map::new();
+        escaped.insert(
+            "system/controlDict".to_string(),
+            Value::String("application icoFoam;".to_string()),
+        );
+        escaped.insert("../escape".to_string(), Value::String("".to_string()));
+        match execute(&request(
+            "openfoam",
+            Some(OPENFOAM_JOB_TYPE),
+            json!({ "case": Value::Object(escaped).to_string() }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("not a relative path"), "{message}");
+            }
+            other => return Err(format!("expected a path refusal, got {other:?}")),
+        }
+        // A model is MJCF, and a mixture names a mechanism and a composition.
+        match execute(&request(
+            "mujoco",
+            Some(MUJOCO_JOB_TYPE),
+            json!({ "model": "<robot/>" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => assert!(message.contains("MJCF"), "{message}"),
+            other => return Err(format!("expected a non-MJCF refusal, got {other:?}")),
+        }
+        match execute(&request(
+            "cantera",
+            Some(CANTERA_JOB_TYPE),
+            json!({ "mixture": "{\"mechanism\": \"../../etc/passwd\", \"composition\": \"CH4:1\", \"temperature_k\": 300}" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("mechanism file name"), "{message}");
+            }
+            other => return Err(format!("expected a mechanism refusal, got {other:?}")),
+        }
+        match execute(&request(
+            "cantera",
+            Some(CANTERA_JOB_TYPE),
+            json!({ "mixture": "{\"mechanism\": \"gri30.yaml\", \"temperature_k\": 300}" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("composition"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a composition refusal, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_submitted_openfoam_case_meshes_and_solves() -> Result<(), String> {
+        if openfoam::available().is_none() {
+            eprintln!("SKIP: OpenFOAM is not installed in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "openfoam",
+            Some(OPENFOAM_JOB_TYPE),
+            json!({ "case": short_openfoam_case().to_string() }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["job_type"], OPENFOAM_JOB_TYPE);
+        assert_eq!(result.output["application"], "icoFoam");
+        assert_eq!(result.output["cells"].as_u64(), Some(1600));
+        let tools = result.output["tool_runs"].as_array().ok_or("tool_runs")?;
+        assert_eq!(tools.len(), 2, "blockMesh then icoFoam: {tools:?}");
+        assert!(
+            tools
+                .iter()
+                .all(|tool| tool["exit_code"].as_i64() == Some(0)),
+            "both tools must finish cleanly: {tools:?}"
+        );
+        let names: Vec<&str> = result.output["files"]
+            .as_array()
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(|file| file["name"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(names.contains(&"2/U"), "written: {names:?}");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_mjcf_model_steps_for_one_second() -> Result<(), String> {
+        if mujoco::available().is_none() {
+            eprintln!("SKIP: mujoco is not importable in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "mujoco",
+            Some(MUJOCO_JOB_TYPE),
+            json!({ "model": mujoco::example_model() }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(result.output["job_type"], MUJOCO_JOB_TYPE);
+        assert_eq!(result.output["nq"].as_u64(), Some(7));
+        let qpos = result.output["qpos"].as_array().ok_or("qpos")?;
+        let height = qpos.get(2).and_then(Value::as_f64).ok_or("height")?;
+        assert!((height - 5.095).abs() < 0.05, "{height}");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_mixture_equilibrates() -> Result<(), String> {
+        if cantera::available().is_none() {
+            eprintln!("SKIP: cantera is not importable in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "cantera",
+            Some(CANTERA_JOB_TYPE),
+            json!({ "mixture": cantera::example_mixture() }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(result.output["job_type"], CANTERA_JOB_TYPE);
+        let temperature = result.output["final_temperature_k"]
+            .as_f64()
+            .ok_or("temperature")?;
+        assert!((2000.0..2600.0).contains(&temperature), "{temperature}");
+        let species: Vec<&str> = result.output["mole_fractions"]
+            .as_array()
+            .map(|species| {
+                species
+                    .iter()
+                    .filter_map(|species| species["name"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(species.contains(&"CO2"), "products: {species:?}");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
     }
 
     #[test]

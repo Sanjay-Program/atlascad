@@ -38,6 +38,42 @@ pub struct MujocoBenchmark {
     pub provenance_hash: String,
 }
 
+/// Verified result of one submitted MuJoCo model.
+#[derive(Debug, Clone, Serialize)]
+pub struct MujocoJob {
+    pub solver_version: String,
+    pub executable: String,
+    pub nbody: u64,
+    /// Generalized position and velocity dimensions of the submitted model.
+    pub nq: u64,
+    pub nv: u64,
+    pub timestep_s: f64,
+    pub steps: u64,
+    pub simulation_time_s: f64,
+    /// Generalized positions after the run, in the model's own units.
+    pub qpos: Vec<f64>,
+    pub qvel: Vec<f64>,
+    pub log: String,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted XML and the solver's stdout.
+    pub provenance_hash: String,
+}
+
+/// The MJCF model the benchmark drops: one free joint under a 9.81 m/s² gravity.
+#[must_use]
+pub fn example_model() -> &'static str {
+    r#"<mujoco>
+  <option timestep="0.00001" gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="ball" pos="0 0 10">
+      <freejoint/>
+      <geom size="0.1" mass="1"/>
+    </body>
+  </worldbody>
+</mujoco>
+"#
+}
+
 /// The interpreter and the MuJoCo version, when the module is importable.
 #[must_use]
 pub fn available() -> Option<(PathBuf, String)> {
@@ -90,6 +126,91 @@ pub fn run_free_fall_benchmark(timeout: Duration) -> Result<MujocoBenchmark, Str
     })
 }
 
+/// Load a submitted MJCF model, step it for one simulated second and report its state.
+pub fn run_model(xml: &str, timeout: Duration) -> Result<MujocoJob, String> {
+    let (executable, version) = available().ok_or(
+        "mujoco is not importable: set ATLAS_PYTHON to an interpreter with mujoco installed",
+    )?;
+    let started = Instant::now();
+    let (result, stdout) = python::run_json_with_input(job_script(), "model.xml", xml, timeout)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let qpos = number_list(&result, "qpos")?;
+    let qvel = number_list(&result, "qvel")?;
+    let nq = python::number(&result, "nq")? as u64;
+    let nv = python::number(&result, "nv")? as u64;
+    if qpos.len() as u64 != nq || qvel.len() as u64 != nv {
+        return Err(format!(
+            "the simulator reported {} positions and {} velocities for nq = {nq} and nv = {nv}",
+            qpos.len(),
+            qvel.len()
+        ));
+    }
+
+    let provenance_hash = provenance(&[xml.as_bytes(), stdout.as_bytes()]);
+    Ok(MujocoJob {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        nbody: python::number(&result, "nbody")? as u64,
+        nq,
+        nv,
+        timestep_s: python::number(&result, "timestep_s")?,
+        steps: python::number(&result, "steps")? as u64,
+        simulation_time_s: python::number(&result, "simulation_time_s")?,
+        qpos,
+        qvel,
+        log: stdout,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash,
+    })
+}
+
+/// Read an array of numbers from a solver's JSON object.
+fn number_list(value: &serde_json::Value, key: &str) -> Result<Vec<f64>, String> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| format!("the solver output has no `{key}` array"))?
+        .iter()
+        .map(|entry| {
+            entry
+                .as_f64()
+                .ok_or_else(|| format!("the solver output has a non-numeric `{key}` entry"))
+        })
+        .collect()
+}
+
+/// Compile the submitted XML, step it for one second at the model's own timestep and print the
+/// resulting state.
+fn job_script() -> &'static str {
+    r#"import json
+import os
+import mujoco
+
+with open(os.environ["ATLAS_JOB_INPUT"]) as handle:
+    xml = handle.read()
+
+model = mujoco.MjModel.from_xml_string(xml)
+data = mujoco.MjData(model)
+timestep = float(model.opt.timestep)
+steps = int(min(200000, max(1, round(1.0 / timestep))))
+mujoco.mj_resetData(model, data)
+mujoco.mj_forward(model, data)
+for _ in range(steps):
+    mujoco.mj_step(model, data)
+print(json.dumps({
+    "nbody": int(model.nbody),
+    "nq": int(model.nq),
+    "nv": int(model.nv),
+    "timestep_s": timestep,
+    "steps": steps,
+    "simulation_time_s": float(data.time),
+    "qpos": [float(value) for value in data.qpos],
+    "qvel": [float(value) for value in data.qvel],
+}))
+"#
+}
+
 fn benchmark_script() -> &'static str {
     r#"import json
 import mujoco
@@ -125,6 +246,44 @@ mod tests {
         let analytic = DROP_HEIGHT_M - 0.5 * GRAVITY_M_S2 * DURATION_S.powi(2);
         assert!((analytic - 5.095).abs() < 1e-12);
         assert!((STEPS as f64 * TIMESTEP_S - DURATION_S).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_submitted_model_falls_the_documented_distance() -> Result<(), Box<dyn std::error::Error>> {
+        if available().is_none() {
+            eprintln!("SKIP: mujoco is not importable in this environment");
+            return Ok(());
+        }
+        let job =
+            run_model(example_model(), Duration::from_secs(120)).map_err(std::io::Error::other)?;
+        assert_eq!(job.nq, 7);
+        assert_eq!(job.nv, 6);
+        assert_eq!(job.qpos.len(), 7);
+        assert_eq!(job.qvel.len(), 6);
+        assert_eq!(job.steps, STEPS);
+        assert!((job.timestep_s - TIMESTEP_S).abs() < 1e-12);
+        // The same free fall the benchmark measures, but read from the submitted model's state.
+        let analytic = DROP_HEIGHT_M - 0.5 * GRAVITY_M_S2 * DURATION_S.powi(2);
+        assert!(
+            (job.qpos[2] - analytic).abs() / analytic < 1e-2,
+            "submitted model fell to {} m against the analytic {} m",
+            job.qpos[2],
+            analytic
+        );
+        assert!(job.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_model_the_compiler_rejects_is_an_error() {
+        if available().is_none() {
+            eprintln!("SKIP: mujoco is not importable in this environment");
+            return;
+        }
+        let error = run_model("<mujoco><worldbody>", Duration::from_secs(60))
+            .err()
+            .unwrap_or_default();
+        assert!(!error.is_empty(), "an unterminated model must fail");
     }
 
     #[test]
