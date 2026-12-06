@@ -47,10 +47,11 @@ solver takes its own input format.
 
 `EngineManager::execute_job` delegates to `atlas_engine_manager::execution::execute`, which owns the
 only job semantics the project implements. An engine is wired there only when its solver has a
-genuinely general entry point — a whole solver input that the tool reads in batch mode — so a job
-always means "run this input", which is exactly what running the solver by hand would do. Each
-entry also states its contract (job type and parameter names) through `execution::contract`, which
-`GET /api/engines` publishes so a client can build a valid submission:
+genuinely general entry point — a whole solver input that the tool reads in batch mode, or the
+engine's own data format — so a job always means "run this input", which is exactly what running
+the solver by hand would do. Each entry also states its contract (job type and parameter names)
+through `execution::contract`, which `GET /api/engines` publishes so a client can build a valid
+submission:
 
 | Engine | `job_type` | Parameter | Runs |
 | --- | --- | --- | --- |
@@ -60,12 +61,16 @@ entry also states its contract (job type and parameter names) through `execution
 | `su2` | `su2_config` | `parameters.config` + `parameters.mesh` | `SU2_CFD job.cfg`, mesh written under the configuration's `MESH_FILENAME` |
 | `energyplus` | `energyplus_case` | `parameters.epjson` (+ optional `parameters.epw`) | `energyplus -d out job.epJSON`, with `-w job.epw` when a weather file is submitted |
 | `openvsp` | `openvsp_script` | `parameters.script` | `vspscript -script job.vspscript` on the submitted AngelScript |
+| `pandapower` | `pandapower_network` | `parameters.network` | the submitted JSON network built and solved with `pp.runpp` |
+| `epanet` | `epanet_inp` | `parameters.network` | `wntr.network.WaterNetworkModel` + `EpanetSimulator` on the submitted `.inp` |
+| `swmm` | `swmm_inp` | `parameters.network` | `pyswmm.Simulation` on the submitted `.inp`, stepped to its end time |
+| `rdkit` | `rdkit_smiles` | `parameters.smiles` | `Chem.MolFromSmiles` and the molecule's descriptors |
 
 Every other engine or job type returns `ExecutionError::Unsupported` (HTTP `501`) naming the
 supported types; a malformed request returns `Invalid` (`400`); a solver that runs and rejects the
 deck, fails to start, or exceeds its timeout returns `SolverFailed` (`422`) carrying the solver's
-own log or process error. Availability is checked before the job starts, so only an absent binary
-is reported as an unavailable engine. No path synthesizes a result.
+own log or process error. Availability is checked before the job starts, so only an absent binary (or, for a library engine,
+an absent interpreter or module) is reported as an unavailable engine. No path synthesizes a result.
 
 ---
 

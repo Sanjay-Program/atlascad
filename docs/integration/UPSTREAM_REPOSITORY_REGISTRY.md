@@ -7,7 +7,9 @@
 > Twenty-one external projects now have execution adapters (benchmark scope); every row without an
 > adapter says `NO ADAPTER`. Job execution through `/api/engines/run` is wired for whole solver
 > inputs (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`, SU2
-> `su2_config`, EnergyPlus `energyplus_case`, OpenVSP `openvsp_script`).
+> `su2_config`, EnergyPlus `energyplus_case`, OpenVSP `openvsp_script`) and for the engines whose own
+> data format is the entry point (pandapower `pandapower_network`, EPANET `epanet_inp`, SWMM
+> `swmm_inp`, RDKit `rdkit_smiles`).
 > See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 | Engine ID | Canonical Upstream Repository | Pinned Release / Commit | Primary Language | License | Target Integration Path | Current Status |

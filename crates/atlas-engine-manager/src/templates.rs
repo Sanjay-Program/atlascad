@@ -12,14 +12,31 @@
 //! plus the EnergyPlus design-day case, whose input is a complete schema rather than a shape and so
 //! cannot be derived from CAD geometry at all: the studio hands back the case its own adapter
 //! benchmark runs, which is the honest starting point until a CAD-to-thermal-zone mapping exists.
+//! The same rule covers the library engines whose input is their own data format — a pandapower
+//! network, an EPANET or SWMM `.inp` model, an RDKit molecule — since a solid carries no buses,
+//! pipes or molecular graph.
 //!
 //! Only `ngspice` (a circuit), `calculix` (a finite-element deck) and `su2` (a CFD configuration
 //! with a surface mesh) have no starter template here: there is no geometry mapping for any of them
 //! that would not be an invention, so their form keeps the adapter's example text.
 
-use crate::energyplus;
-use crate::execution::{ENERGYPLUS_JOB_TYPE, GMSH_JOB_TYPE, OPENVSP_JOB_TYPE};
+use crate::execution::{
+    ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE,
+    RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
+};
+use crate::{energyplus, epanet, pandapower, rdkit, swmm};
 use serde::Serialize;
+
+/// Every job type this module can start a form with.
+const SUPPORTED_TEMPLATES: &[&str] = &[
+    GMSH_JOB_TYPE,
+    OPENVSP_JOB_TYPE,
+    ENERGYPLUS_JOB_TYPE,
+    PANDAPOWER_JOB_TYPE,
+    EPANET_JOB_TYPE,
+    SWMM_JOB_TYPE,
+    RDKIT_JOB_TYPE,
+];
 
 /// The document's axis-aligned bounds, in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,7 +89,8 @@ impl std::fmt::Display for TemplateError {
             TemplateError::Unsupported(job_type) => write!(
                 formatter,
                 "no starter input is derived from the active document for job type `{job_type}`; \
-                 supported templates: {GMSH_JOB_TYPE}, {ENERGYPLUS_JOB_TYPE}, {OPENVSP_JOB_TYPE}"
+                 supported templates: {}",
+                SUPPORTED_TEMPLATES.join(", ")
             ),
             TemplateError::NoGeometry(what) => write!(
                 formatter,
@@ -123,6 +141,10 @@ pub fn template(
             Ok(openvsp_ellipsoid(document, bounds))
         }
         ENERGYPLUS_JOB_TYPE => Ok(energyplus_design_day()),
+        PANDAPOWER_JOB_TYPE => Ok(pandapower_network()),
+        EPANET_JOB_TYPE => Ok(epanet_network()),
+        SWMM_JOB_TYPE => Ok(swmm_network()),
+        RDKIT_JOB_TYPE => Ok(rdkit_smiles()),
         other => Err(TemplateError::Unsupported(other.to_string())),
     }
 }
@@ -251,6 +273,96 @@ pub fn energyplus_design_day() -> Template {
     }
 }
 
+/// The two-bus network the pandapower adapter is benchmarked with.
+///
+/// A CAD solid carries no bus, line or load, so this is a verified starting point labelled as the
+/// adapter's case, not a translation of the model.
+#[must_use]
+pub fn pandapower_network() -> Template {
+    Template {
+        engine_id: "pandapower",
+        job_type: PANDAPOWER_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "network",
+            text: pandapower::example_network().to_string(),
+        }],
+        notes: vec![
+            "This is the two-bus network the pandapower adapter is benchmarked with: a slack bus at \
+             1 pu feeding a 1 MW load through 0.1 + 0.1j pu of line impedance."
+                .to_string(),
+            "A CAD solid has no buses, lines or loads, so the text is a verified starting point, \
+             not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
+/// The one-pipe network the EPANET adapter is benchmarked with, as an `.inp` file.
+#[must_use]
+pub fn epanet_network() -> Template {
+    Template {
+        engine_id: "epanet",
+        job_type: EPANET_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "network",
+            text: epanet::example_network().to_string(),
+        }],
+        notes: vec![
+            "This is the one-pipe network the EPANET adapter is benchmarked with: a 100 m head \
+             reservoir feeding a 0.05 m³/s junction through 1 km of 300 mm pipe."
+                .to_string(),
+            "A CAD solid has no reservoirs, junctions or pipes, so the text is a verified starting \
+             point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
+/// The single-conduit model the SWMM adapter is benchmarked with, as an `.inp` file.
+#[must_use]
+pub fn swmm_network() -> Template {
+    Template {
+        engine_id: "swmm",
+        job_type: SWMM_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "network",
+            text: swmm::example_network().to_string(),
+        }],
+        notes: vec![
+            "This is the single-conduit model the SWMM adapter is benchmarked with: 100 m of 500 mm \
+             pipe on a 0.5 % grade carrying a constant 0.1 m³/s inflow."
+                .to_string(),
+            "A CAD solid has no catchments, nodes or conduits, so the text is a verified starting \
+             point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
+/// Benzene in SMILES, the molecule the RDKit adapter is benchmarked with.
+#[must_use]
+pub fn rdkit_smiles() -> Template {
+    Template {
+        engine_id: "rdkit",
+        job_type: RDKIT_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "smiles",
+            text: rdkit::example_smiles().to_string(),
+        }],
+        notes: vec![
+            "This is the molecule the RDKit adapter is benchmarked with: benzene, C6H6."
+                .to_string(),
+            "A CAD solid carries no molecular graph, so the text is a verified starting point, not \
+             a molecule taken from the active document."
+                .to_string(),
+        ],
+    }
+}
+
 /// Compact fixed-precision number for solver scripts: no exponent, no trailing zeros.
 fn quantity(value: f64) -> String {
     let rounded = (value * 1e6).round() / 1e6;
@@ -358,6 +470,59 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&template.parameters[0].text)?;
         assert!(parsed.get("Building").is_some(), "missing Building");
         assert!(parsed.get("Zone").is_some(), "missing Zone");
+        Ok(())
+    }
+
+    #[test]
+    fn library_templates_hold_the_input_their_adapter_is_benchmarked_with()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (job_type, engine_id, parameter) in [
+            (PANDAPOWER_JOB_TYPE, "pandapower", "network"),
+            (EPANET_JOB_TYPE, "epanet", "network"),
+            (SWMM_JOB_TYPE, "swmm", "network"),
+            (RDKIT_JOB_TYPE, "rdkit", "smiles"),
+        ] {
+            let template = template(job_type, "studio", None).map_err(|_| "template")?;
+            assert_eq!(template.engine_id, engine_id, "{job_type}");
+            assert_eq!(template.source, "adapter_case", "{job_type}");
+            assert_eq!(template.parameters.len(), 1, "{job_type}");
+            assert_eq!(template.parameters[0].name, parameter, "{job_type}");
+            assert!(
+                !template.parameters[0].text.trim().is_empty(),
+                "{job_type}: a template must carry text"
+            );
+            assert!(
+                template
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("active document")),
+                "{job_type}: the note must say the text is not the document: {:?}",
+                template.notes
+            );
+        }
+        // The pandapower template is a JSON network and the two `.inp` templates carry their own
+        // sections, so each is the format its engine reads rather than free text.
+        let pandapower = template(PANDAPOWER_JOB_TYPE, "studio", None).map_err(|_| "template")?;
+        let parsed: serde_json::Value = serde_json::from_str(&pandapower.parameters[0].text)?;
+        assert!(
+            parsed["buses"]
+                .as_array()
+                .is_some_and(|buses| buses.len() == 2)
+        );
+        for job_type in [EPANET_JOB_TYPE, SWMM_JOB_TYPE] {
+            let template = template(job_type, "studio", None).map_err(|_| "template")?;
+            assert!(
+                template.parameters[0].text.contains("[JUNCTIONS]"),
+                "{job_type}: an `.inp` model needs its junction section"
+            );
+        }
+        assert_eq!(
+            template(RDKIT_JOB_TYPE, "studio", None)
+                .map_err(|_| "template")?
+                .parameters[0]
+                .text,
+            "c1ccccc1"
+        );
         Ok(())
     }
 

@@ -45,6 +45,35 @@ pub struct RdkitBenchmark {
     pub provenance_hash: String,
 }
 
+/// Verified result of one submitted molecule.
+#[derive(Debug, Clone, Serialize)]
+pub struct RdkitJob {
+    pub solver_version: String,
+    pub executable: String,
+    /// The SMILES the caller submitted, trimmed of surrounding whitespace.
+    pub smiles: String,
+    /// RDKit's canonical SMILES for the parsed molecule.
+    pub canonical_smiles: String,
+    pub formula: String,
+    pub heavy_atoms: u64,
+    /// Number of rings RDKit perceives.
+    pub rings: u64,
+    /// Monoisotopic mass in daltons, as RDKit computes it from the parsed structure.
+    pub exact_mass: f64,
+    /// Average molecular weight in g/mol.
+    pub average_mass: f64,
+    pub log: String,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted SMILES and the solver's stdout.
+    pub provenance_hash: String,
+}
+
+/// The molecule the benchmark builds, as SMILES: the general entry point for a chemistry job.
+#[must_use]
+pub fn example_smiles() -> &'static str {
+    SMILES
+}
+
 /// The interpreter and the RDKit version, when the module is importable.
 #[must_use]
 pub fn available() -> Option<(PathBuf, String)> {
@@ -103,6 +132,75 @@ pub fn run_molecular_benchmark(timeout: Duration) -> Result<RdkitBenchmark, Stri
     })
 }
 
+/// Parse a submitted SMILES string and report what RDKit computed for it.
+///
+/// SMILES is the chemistry toolbox's own text format: the job carries a molecule, not a program,
+/// and RDKit's parser decides whether it describes one.
+pub fn run_smiles(text: &str, timeout: Duration) -> Result<RdkitJob, String> {
+    let (executable, version) = available().ok_or(
+        "rdkit is not importable: set ATLAS_PYTHON to an interpreter with rdkit installed",
+    )?;
+    let started = Instant::now();
+    let (result, stdout) =
+        python::run_json_with_input(job_script(), "molecule.smi", text, timeout)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let canonical_smiles = result
+        .get("canonical_smiles")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("the solver output has no canonical SMILES")?
+        .to_string();
+    let formula = result
+        .get("formula")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("the solver output has no formula")?
+        .to_string();
+
+    let provenance_hash = provenance(&[text.as_bytes(), stdout.as_bytes()]);
+    Ok(RdkitJob {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        smiles: text.trim().to_string(),
+        canonical_smiles,
+        formula,
+        heavy_atoms: python::number(&result, "heavy_atoms")? as u64,
+        rings: python::number(&result, "rings")? as u64,
+        exact_mass: python::number(&result, "exact_mass")?,
+        average_mass: python::number(&result, "average_mass")?,
+        log: stdout,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash,
+    })
+}
+
+/// Parse the submitted SMILES and print the descriptors; a string that is not a molecule fails the
+/// run with RDKit's own parser complaint.
+fn job_script() -> &'static str {
+    r#"import json
+import os
+import sys
+
+from rdkit import Chem
+from rdkit.Chem import Descriptors, rdMolDescriptors
+
+with open(os.environ["ATLAS_JOB_INPUT"]) as handle:
+    smiles = handle.read().strip()
+
+molecule = Chem.MolFromSmiles(smiles)
+if molecule is None:
+    sys.exit("RDKit could not parse %r as SMILES" % smiles)
+
+print(json.dumps({
+    "canonical_smiles": Chem.MolToSmiles(molecule),
+    "formula": rdMolDescriptors.CalcMolFormula(molecule),
+    "heavy_atoms": int(molecule.GetNumHeavyAtoms()),
+    "rings": int(rdMolDescriptors.CalcNumRings(molecule)),
+    "exact_mass": float(Descriptors.ExactMolWt(molecule)),
+    "average_mass": float(Descriptors.MolWt(molecule)),
+}))
+"#
+}
+
 fn benchmark_script() -> &'static str {
     r#"import json
 from rdkit import Chem
@@ -128,6 +226,43 @@ mod tests {
         // 6 × 12.011 + 6 × 1.008 = 78.114 g/mol; C6H6 monoisotopic mass 78.04695 Da.
         assert!((REFERENCE_AVERAGE_MASS - 78.114).abs() < 1e-9);
         assert!((REFERENCE_EXACT_MASS - 78.046_950_191_4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_submitted_smiles_is_parsed_to_the_standard_masses()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if available().is_none() {
+            eprintln!("SKIP: rdkit is not importable in this environment");
+            return Ok(());
+        }
+        let run = run_smiles(example_smiles(), Duration::from_secs(120))
+            .map_err(std::io::Error::other)?;
+        assert_eq!(run.formula, REFERENCE_FORMULA);
+        assert_eq!(run.canonical_smiles, SMILES);
+        assert_eq!(run.heavy_atoms, 6);
+        assert_eq!(run.rings, 1);
+        assert!(
+            (run.exact_mass - REFERENCE_EXACT_MASS).abs() / REFERENCE_EXACT_MASS < 1e-6,
+            "submitted molecule is {} Da against the exact {REFERENCE_EXACT_MASS}",
+            run.exact_mass
+        );
+        assert!(run.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_string_that_is_not_a_molecule_fails() {
+        if available().is_none() {
+            eprintln!("SKIP: rdkit is not importable in this environment");
+            return;
+        }
+        let error = run_smiles("not a smiles ((", Duration::from_secs(60))
+            .err()
+            .unwrap_or_default();
+        assert!(
+            !error.is_empty(),
+            "RDKit must refuse a string it cannot parse"
+        );
     }
 
     #[test]

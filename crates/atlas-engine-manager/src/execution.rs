@@ -12,12 +12,17 @@
 //! weather file, and OpenVSP, whose batch interpreter takes a whole AngelScript; all six take
 //! program text for the solver, so this endpoint executes what the caller writes, exactly like
 //! running `ngspice`, `ccx`, `gmsh`, `SU2_CFD`, `energyplus` or `vspscript` on the same files by
-//! hand. It is behind the same defences as
+//! hand.
+//!
+//! Four library engines have a general *data* entry point instead of a program: pandapower takes a
+//! JSON network, EPANET and SWMM take their own `.inp` model files and RDKit takes a SMILES string.
+//! Those jobs carry a network or a molecule, never code, and the engine's own parser decides
+//! whether the input describes one. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
-use crate::{calculix, energyplus, gmsh, ngspice, openvsp, su2};
+use crate::{calculix, energyplus, epanet, gmsh, ngspice, openvsp, pandapower, rdkit, su2, swmm};
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -35,6 +40,14 @@ pub const SU2_JOB_TYPE: &str = "su2_config";
 pub const ENERGYPLUS_JOB_TYPE: &str = "energyplus_case";
 /// Job type that submits an OpenVSP AngelScript to `vspscript`.
 pub const OPENVSP_JOB_TYPE: &str = "openvsp_script";
+/// Job type that submits a pandapower network (JSON) and runs its power flow.
+pub const PANDAPOWER_JOB_TYPE: &str = "pandapower_network";
+/// Job type that submits an EPANET `.inp` network and runs it through EPANET.
+pub const EPANET_JOB_TYPE: &str = "epanet_inp";
+/// Job type that submits an EPA SWMM `.inp` model and routes it.
+pub const SWMM_JOB_TYPE: &str = "swmm_inp";
+/// Job type that submits a SMILES string and reads RDKit's descriptors for the molecule.
+pub const RDKIT_JOB_TYPE: &str = "rdkit_smiles";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -126,6 +139,27 @@ const ENERGYPLUS_CASE_PARAMETERS: &[JobParameter] = &[
     },
 ];
 
+const PANDAPOWER_NETWORK_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "network",
+    label: "pandapower network as JSON: buses, ext_grids, lines and loads",
+    required: true,
+}];
+const EPANET_NETWORK_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "network",
+    label: "EPANET `.inp` network",
+    required: true,
+}];
+const SWMM_MODEL_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "network",
+    label: "EPA SWMM `.inp` model",
+    required: true,
+}];
+const RDKIT_SMILES_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "smiles",
+    label: "A molecule in SMILES notation",
+    required: true,
+}];
+
 /// The job an engine's adapter accepts, `None` when it has no job adapter.
 #[must_use]
 pub fn contract(engine_id: &str) -> Option<JobContract> {
@@ -154,6 +188,22 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: OPENVSP_JOB_TYPE,
             parameters: OPENVSP_SCRIPT_PARAMETER,
         }),
+        "pandapower" => Some(JobContract {
+            job_type: PANDAPOWER_JOB_TYPE,
+            parameters: PANDAPOWER_NETWORK_PARAMETER,
+        }),
+        "epanet" => Some(JobContract {
+            job_type: EPANET_JOB_TYPE,
+            parameters: EPANET_NETWORK_PARAMETER,
+        }),
+        "swmm" => Some(JobContract {
+            job_type: SWMM_JOB_TYPE,
+            parameters: SWMM_MODEL_PARAMETER,
+        }),
+        "rdkit" => Some(JobContract {
+            job_type: RDKIT_JOB_TYPE,
+            parameters: RDKIT_SMILES_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -168,6 +218,10 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "su2" => &[SU2_JOB_TYPE],
         "energyplus" => &[ENERGYPLUS_JOB_TYPE],
         "openvsp" => &[OPENVSP_JOB_TYPE],
+        "pandapower" => &[PANDAPOWER_JOB_TYPE],
+        "epanet" => &[EPANET_JOB_TYPE],
+        "swmm" => &[SWMM_JOB_TYPE],
+        "rdkit" => &[RDKIT_JOB_TYPE],
         _ => &[],
     }
 }
@@ -185,6 +239,10 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "su2" => execute_su2(req),
         "energyplus" => execute_energyplus(req),
         "openvsp" => execute_openvsp(req),
+        "pandapower" => execute_pandapower(req),
+        "epanet" => execute_epanet(req),
+        "swmm" => execute_swmm(req),
+        "rdkit" => execute_rdkit(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -835,6 +893,246 @@ fn execute_energyplus(req: &EngineJobRequest) -> Result<EngineJobResult, Executi
     })
 }
 
+/// Refuse a request whose job type is not the one `engine_id`'s adapter runs.
+fn expect_job_type(
+    req: &EngineJobRequest,
+    engine_id: &str,
+    job_type: &str,
+) -> Result<(), ExecutionError> {
+    match req.job_type.as_deref() {
+        Some(other) if other != job_type => Err(ExecutionError::Unsupported(format!(
+            "`{engine_id}` has no job adapter for `{other}`: no solver was run; supported job types: {job_type}"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// The submitted text under `name`, refused when it is missing, empty or beyond the deck limit.
+fn submitted_text<'a>(
+    req: &'a EngineJobRequest,
+    name: &str,
+    what: &str,
+) -> Result<&'a str, ExecutionError> {
+    let text = req
+        .parameters
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExecutionError::Invalid(format!(
+                "parameters.{name} is required: {what}, as a string"
+            ))
+        })?;
+    if text.trim().is_empty() {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.{name} is empty: there is nothing to run"
+        )));
+    }
+    if text.len() > MAX_NETLIST_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.{name} is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+            text.len()
+        )));
+    }
+    Ok(text)
+}
+
+fn execute_pandapower(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "pandapower", PANDAPOWER_JOB_TYPE)?;
+    let network = submitted_text(
+        req,
+        "network",
+        "the pandapower network to solve, in the JSON format `pandapower::example_network` shows",
+    )?;
+    // A network is a JSON object of bus, grid, line and load lists; text that is not one is
+    // refused before an interpreter is started.
+    let parsed: Value = serde_json::from_str(network).map_err(|error| {
+        ExecutionError::Invalid(format!(
+            "parameters.network is not JSON: {error}; see pandapower::example_network for the format"
+        ))
+    })?;
+    let buses = parsed.get("buses").and_then(Value::as_array);
+    if buses.is_none_or(|buses| buses.is_empty()) {
+        return Err(ExecutionError::Invalid(
+            "parameters.network declares no buses: a network needs at least one bus".to_string(),
+        ));
+    }
+
+    require_installed(
+        "pandapower",
+        pandapower::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with pandapower installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = pandapower::run_network(network, timeout).map_err(ExecutionError::SolverFailed)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": PANDAPOWER_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "network_bytes": network.len(),
+            "converged": run.converged,
+            "iterations": run.iterations,
+            "buses": run.buses,
+            "total_load_mw": run.total_load_mw,
+            "total_line_loss_mw": run.total_line_loss_mw,
+            "log": log,
+            "artifacts": Vec::<Value>::new(),
+        }),
+        error_message: None,
+        warnings: log_warnings(&run.log),
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+fn execute_epanet(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "epanet", EPANET_JOB_TYPE)?;
+    let network = submitted_text(req, "network", "the EPANET `.inp` network to run")?;
+    require_inp_section(network, "EPANET", &["[JUNCTIONS]"])?;
+
+    require_installed(
+        "epanet",
+        epanet::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with wntr and EPANET installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = epanet::run_network(network, timeout).map_err(ExecutionError::SolverFailed)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": EPANET_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "network_bytes": network.len(),
+            "junctions": run.junctions,
+            "links": run.links,
+            "total_demand_m3_s": run.total_demand_m3_s,
+            "log": log,
+            "artifacts": Vec::<Value>::new(),
+        }),
+        error_message: None,
+        warnings: log_warnings(&run.log),
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+fn execute_swmm(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "swmm", SWMM_JOB_TYPE)?;
+    let model = submitted_text(req, "network", "the EPA SWMM `.inp` model to route")?;
+    require_inp_section(model, "SWMM", &["[JUNCTIONS]", "[CONDUITS]"])?;
+
+    require_installed(
+        "swmm",
+        swmm::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with PySWMM installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = swmm::run_network(model, timeout).map_err(ExecutionError::SolverFailed)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": SWMM_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "engine_version": run.engine_version,
+            "executable": run.executable,
+            "model_bytes": model.len(),
+            "steps": run.steps,
+            "nodes": run.nodes,
+            "links": run.links,
+            "log": log,
+            "artifacts": Vec::<Value>::new(),
+        }),
+        error_message: None,
+        warnings: log_warnings(&run.log),
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+fn execute_rdkit(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "rdkit", RDKIT_JOB_TYPE)?;
+    let smiles = submitted_text(req, "smiles", "the molecule, as a SMILES string")?;
+    if smiles.trim().contains('\n') {
+        return Err(ExecutionError::Invalid(
+            "parameters.smiles must be a single SMILES string, not several lines".to_string(),
+        ));
+    }
+
+    require_installed(
+        "rdkit",
+        rdkit::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with rdkit installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = rdkit::run_smiles(smiles, timeout).map_err(ExecutionError::SolverFailed)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": RDKIT_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "smiles": run.smiles,
+            "canonical_smiles": run.canonical_smiles,
+            "formula": run.formula,
+            "heavy_atoms": run.heavy_atoms,
+            "rings": run.rings,
+            "exact_mass": run.exact_mass,
+            "average_mass": run.average_mass,
+            "log": log,
+            "artifacts": Vec::<Value>::new(),
+        }),
+        error_message: None,
+        warnings: log_warnings(&run.log),
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+/// Warnings a library engine's own stdout raised: truncated, or silent when nothing came back.
+fn log_warnings(log: &str) -> Vec<String> {
+    if log.len() > MAX_LOG_BYTES {
+        return vec![format!(
+            "the solver log was {} bytes; only the last {MAX_LOG_BYTES} are returned",
+            log.len()
+        )];
+    }
+    Vec::new()
+}
+
+/// Refuse text that is not an `.inp` model carrying the sections `sections`.
+fn require_inp_section(text: &str, engine: &str, sections: &[&str]) -> Result<(), ExecutionError> {
+    let found = sections.iter().all(|section| {
+        text.lines()
+            .any(|line| line.trim().eq_ignore_ascii_case(section))
+    });
+    if found {
+        return Ok(());
+    }
+    Err(ExecutionError::Invalid(format!(
+        "parameters.network is not an {engine} `.inp` model: it needs the {} section{}",
+        sections.join(" and "),
+        if sections.len() == 1 { "" } else { "s" }
+    )))
+}
+
 /// Last `limit` bytes of `text`, cut on a character boundary and marked when shortened.
 fn tail(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -981,6 +1279,10 @@ mod tests {
             "su2",
             "energyplus",
             "openvsp",
+            "pandapower",
+            "epanet",
+            "swmm",
+            "rdkit",
         ] {
             let contract = contract(engine_id)
                 .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
@@ -1464,6 +1766,205 @@ mod tests {
         )) {
             Err(ExecutionError::SolverFailed(message)) => {
                 assert!(message.contains("did not finish the case"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a solver failure, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_library_job_that_is_not_the_format_is_refused_before_an_interpreter_runs()
+    -> Result<(), String> {
+        // A pandapower job takes a JSON object of buses, grids, lines and loads.
+        match execute(&request(
+            "pandapower",
+            Some(PANDAPOWER_JOB_TYPE),
+            json!({ "network": "not json" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("not JSON"), "{message}")
+            }
+            other => return Err(format!("expected an invalid network, got {other:?}")),
+        }
+        match execute(&request(
+            "pandapower",
+            Some(PANDAPOWER_JOB_TYPE),
+            json!({ "network": "{\"lines\": []}" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("no buses"), "{message}")
+            }
+            other => return Err(format!("expected a busless network refusal, got {other:?}")),
+        }
+        // An EPANET or SWMM job takes that engine's own `.inp` model.
+        for (engine_id, job_type) in [("epanet", EPANET_JOB_TYPE), ("swmm", SWMM_JOB_TYPE)] {
+            match execute(&request(
+                engine_id,
+                Some(job_type),
+                json!({ "network": "prose, not a model" }),
+            )) {
+                Err(ExecutionError::Invalid(message)) => {
+                    assert!(message.contains("`.inp` model"), "{engine_id}: {message}");
+                }
+                other => {
+                    return Err(format!(
+                        "{engine_id}: expected an invalid model, got {other:?}"
+                    ));
+                }
+            }
+        }
+        // A molecule is one SMILES string, not a file of them.
+        match execute(&request(
+            "rdkit",
+            Some(RDKIT_JOB_TYPE),
+            json!({ "smiles": "CCO\nc1ccccc1" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("single SMILES"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a multi-line refusal, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_submitted_pandapower_network_solves_and_hashes_the_same_twice() -> Result<(), String> {
+        if pandapower::available().is_none() {
+            eprintln!("SKIP: pandapower is not importable in this environment");
+            return Ok(());
+        }
+        let parameters = json!({ "network": pandapower::example_network() });
+        let result = execute(&request(
+            "pandapower",
+            Some(PANDAPOWER_JOB_TYPE),
+            parameters.clone(),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["converged"], true);
+        assert_eq!(result.output["job_type"], PANDAPOWER_JOB_TYPE);
+        assert_eq!(
+            result.output["buses"].as_array().map(Vec::len),
+            Some(2),
+            "{}",
+            result.output
+        );
+        assert_eq!(result.output["buses"][0]["name"], "slack");
+        // 10 V... no: 1 pu slack, 0.8799 pu at the loaded bus, the same root the benchmark checks.
+        let vm = result.output["buses"][1]["vm_pu"]
+            .as_f64()
+            .unwrap_or_default();
+        assert!((vm - 0.879_866_886_908).abs() < 1e-6, "{vm}");
+        assert!(result.output["total_load_mw"].as_f64().unwrap_or(0.0) > 0.0);
+        assert!(result.output["log"].as_str().is_some());
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+
+        let again = execute(&request(
+            "pandapower",
+            Some(PANDAPOWER_JOB_TYPE),
+            parameters,
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(again.provenance_hash, result.provenance_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_epanet_network_runs_through_the_engine() -> Result<(), String> {
+        if epanet::available().is_none() {
+            eprintln!("SKIP: wntr is not importable in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "epanet",
+            Some(EPANET_JOB_TYPE),
+            json!({ "network": epanet::example_network() }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["job_type"], EPANET_JOB_TYPE);
+        assert_eq!(result.output["junctions"].as_array().map(Vec::len), Some(1));
+        assert_eq!(result.output["junctions"][0]["name"], "J1");
+        // 100 m reservoir head less the 2.894 m Hazen-Williams loss the benchmark derives.
+        let head = result.output["junctions"][0]["head_m"]
+            .as_f64()
+            .unwrap_or_default();
+        assert!((head - 97.106_2).abs() < 1e-2, "{head}");
+        assert_eq!(result.output["links"][0]["name"], "P1");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_swmm_model_routes_through_the_engine() -> Result<(), String> {
+        if swmm::available().is_none() {
+            eprintln!("SKIP: pyswmm is not importable in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "swmm",
+            Some(SWMM_JOB_TYPE),
+            json!({ "network": swmm::example_network() }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["job_type"], SWMM_JOB_TYPE);
+        assert!(result.output["steps"].as_u64().unwrap_or(0) > 300);
+        assert_eq!(result.output["nodes"].as_array().map(Vec::len), Some(2));
+        assert_eq!(result.output["links"].as_array().map(Vec::len), Some(1));
+        let flow = result.output["links"][0]["flow_m3_s"]
+            .as_f64()
+            .unwrap_or_default();
+        assert!((flow - 0.1).abs() < 1e-6, "{flow}");
+        // SWMM reports its own version, decoded from the toolkit's packed integer.
+        let version = result.output["engine_version"].as_str().unwrap_or_default();
+        assert!(version.starts_with("5."), "{version}");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_molecule_returns_its_descriptors() -> Result<(), String> {
+        if rdkit::available().is_none() {
+            eprintln!("SKIP: rdkit is not importable in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "rdkit",
+            Some(RDKIT_JOB_TYPE),
+            json!({ "smiles": "CCO" }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["job_type"], RDKIT_JOB_TYPE);
+        assert_eq!(result.output["smiles"], "CCO");
+        assert_eq!(result.output["formula"], "C2H6O");
+        assert_eq!(result.output["heavy_atoms"], 3);
+        assert_eq!(result.output["rings"], 0);
+        // Ethanol's monoisotopic mass is 46.041865 Da from 2 × 12 + 6 × 1.007825 + 15.994915.
+        let mass = result.output["exact_mass"].as_f64().unwrap_or_default();
+        assert!((mass - 46.041_864_7).abs() < 1e-5, "{mass}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_molecule_the_toolkit_cannot_parse_is_a_solver_failure() -> Result<(), String> {
+        if rdkit::available().is_none() {
+            eprintln!("SKIP: rdkit is not importable in this environment");
+            return Ok(());
+        }
+        match execute(&request(
+            "rdkit",
+            Some(RDKIT_JOB_TYPE),
+            json!({ "smiles": "this is not a molecule" }),
+        )) {
+            Err(ExecutionError::SolverFailed(message)) => {
+                assert!(
+                    message.contains("could not parse")
+                        || message.contains("not a molecule")
+                        || message.contains("RDKit"),
+                    "{message}"
+                );
                 Ok(())
             }
             other => Err(format!("expected a solver failure, got {other:?}")),

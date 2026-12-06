@@ -3886,6 +3886,169 @@ fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
+fn library_engine_jobs_run_submitted_networks_and_molecules()
+-> Result<(), Box<dyn std::error::Error>> {
+    use atlas_engine_manager::{epanet, pandapower, rdkit, swmm};
+    let (_dir, _path, handle) = fixture("library_jobs", [40.0, 30.0, 10.0])?;
+    let addr = handle.addr();
+
+    // Each form opens on the input its adapter is benchmarked with and says that is what it is.
+    for (job_type, engine_id) in [
+        ("pandapower_network", "pandapower"),
+        ("epanet_inp", "epanet"),
+        ("swmm_inp", "swmm"),
+        ("rdkit_smiles", "rdkit"),
+    ] {
+        let body = format!(r#"{{"job_type":"{job_type}"}}"#);
+        let template = post(addr, "/api/engines/job-template", &body)?;
+        assert_eq!(template.status, 200, "{job_type}");
+        let template = json(&template)?;
+        assert_eq!(template["engine_id"], engine_id, "{job_type}");
+        assert_eq!(template["job_type"], job_type, "{job_type}");
+        assert_eq!(template["source"], "adapter_case", "{job_type}");
+        assert!(
+            template["notes"]
+                .as_array()
+                .is_some_and(|notes| notes.iter().any(|note| note
+                    .as_str()
+                    .is_some_and(|note| note.contains("active document")))),
+            "{job_type}: the note must say the text is not the document: {}",
+            template["notes"]
+        );
+    }
+
+    // A network that is not a network is refused before any interpreter starts.
+    let malformed = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id":"pandapower","job_type":"pandapower_network","parameters":{"network":"not json"}}"#,
+    )?;
+    assert_eq!(malformed.status, 400);
+    let malformed = json(&malformed)?;
+    assert_eq!(malformed["error"]["kind"], "bad_request");
+
+    // A job type the engine does not run is refused with the type it does.
+    let wrong_type = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id":"rdkit","job_type":"rdkit_docking","parameters":{"smiles":"CCO"}}"#,
+    )?;
+    assert_eq!(wrong_type.status, 501);
+    let wrong_type = json(&wrong_type)?;
+    let message = wrong_type["error"]["message"].as_str().ok_or("message")?;
+    assert!(message.contains("rdkit_smiles"), "{message}");
+
+    if pandapower::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"pandapower_network"}"#,
+        )?;
+        let template = json(&template)?;
+        let network = template["parameters"]["network"]
+            .as_str()
+            .ok_or("network")?;
+        let request_body = serde_json::json!({
+            "engine_id": "pandapower",
+            "job_type": "pandapower_network",
+            "parameters": { "network": network }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["status"], "completed");
+        assert_eq!(run["metrics"]["converged"], true);
+        let buses = run["metrics"]["buses"].as_array().ok_or("buses")?;
+        assert_eq!(buses.len(), 2, "{text}");
+        let vm = buses[1]["vm_pu"].as_f64().ok_or("vm_pu")?;
+        assert!((vm - 0.879_866_886_908).abs() < 1e-6, "{vm}");
+    }
+
+    if epanet::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"epanet_inp"}"#,
+        )?;
+        let template = json(&template)?;
+        let network = template["parameters"]["network"]
+            .as_str()
+            .ok_or("network")?;
+        let request_body = serde_json::json!({
+            "engine_id": "epanet",
+            "job_type": "epanet_inp",
+            "parameters": { "network": network }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        let junctions = run["metrics"]["junctions"].as_array().ok_or("junctions")?;
+        assert_eq!(junctions.len(), 1, "{text}");
+        let head = junctions[0]["head_m"].as_f64().ok_or("head_m")?;
+        assert!((head - 97.106_2).abs() < 1e-2, "{head}");
+    }
+
+    if swmm::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"swmm_inp"}"#,
+        )?;
+        let template = json(&template)?;
+        let network = template["parameters"]["network"]
+            .as_str()
+            .ok_or("network")?;
+        let request_body = serde_json::json!({
+            "engine_id": "swmm",
+            "job_type": "swmm_inp",
+            "parameters": { "network": network }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert!(
+            run["metrics"]["steps"].as_u64().unwrap_or(0) > 300,
+            "{text}"
+        );
+        let nodes = run["metrics"]["nodes"].as_array().ok_or("nodes")?;
+        assert_eq!(nodes.len(), 2, "{text}");
+    }
+
+    if rdkit::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"rdkit_smiles"}"#,
+        )?;
+        let template = json(&template)?;
+        let smiles = template["parameters"]["smiles"].as_str().ok_or("smiles")?;
+        let request_body = serde_json::json!({
+            "engine_id": "rdkit",
+            "job_type": "rdkit_smiles",
+            "parameters": { "smiles": smiles }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["formula"], "C6H6");
+        assert_eq!(run["metrics"]["canonical_smiles"], "c1ccccc1");
+        // A string RDKit cannot parse is the solver failing the job, not a synthesised result.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"rdkit","job_type":"rdkit_smiles","parameters":{"smiles":"not a molecule"}}"#,
+        )?;
+        assert_eq!(rejected.status, 422);
+    }
+
+    Ok(())
+}
+
+#[test]
 fn gmsh_meshes_the_active_document() -> Result<(), Box<dyn std::error::Error>> {
     let (_dir, _path, handle) = fixture("mesh_document", [20.0, 20.0, 10.0])?;
     let response = post(handle.addr(), "/api/engines/mesh-document", "{}")?;
@@ -4223,10 +4386,14 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         [
             "calculix",
             "energyplus",
+            "epanet",
             "gmsh",
             "ngspice",
             "openvsp",
-            "su2"
+            "pandapower",
+            "rdkit",
+            "su2",
+            "swmm"
         ],
         "job contracts: {contracts:?}"
     );
@@ -4288,9 +4455,9 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     assert_eq!(bad_health.status, 404);
 
-    // 4-5. POST /api/engines/run refuses when no job adapter exists. It must not return a
+    // 4-5. POST /api/engines/run refuses a job type with no adapter. It must not return a
     // synthesized load-flow result: an engineering result has to come from an engine that actually
-    // ran.
+    // ran. An engine with a job adapter names the job type it does run.
     let refused = post(
         addr,
         "/api/engines/run",
@@ -4300,7 +4467,8 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
     let error = json(&refused)?;
     assert_eq!(error["error"]["kind"], "unavailable");
     let message = error["error"]["message"].as_str().ok_or("message")?;
-    assert!(message.contains("no execution adapter"), "{message}");
+    assert!(message.contains("no job adapter"), "{message}");
+    assert!(message.contains("pandapower_network"), "{message}");
 
     // CalculiX has an adapter for whole `*INP` decks only; another job type names what it does
     // support rather than running something else or claiming no adapter exists.

@@ -9,7 +9,9 @@
 > KiCad, DWSIM) or `NO ADAPTER`. `ngspice` also executes submitted `spice_netlist` decks,
 > `calculix` submitted `calculix_input_deck` decks, `gmsh` submitted `gmsh_geo_mesh` scripts,
 > `su2` submitted `su2_config` configurations, `energyplus` submitted `energyplus_case` cases and
-> `openvsp` submitted `openvsp_script` scripts through `/api/engines/run`. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
+> `openvsp` submitted `openvsp_script` scripts through `/api/engines/run`, while `pandapower`
+> solves submitted `pandapower_network` JSON networks, `EPANET` and `SWMM` route their submitted
+> `epanet_inp`/`swmm_inp` models and `RDKit` parses a submitted `rdkit_smiles` molecule. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
 
@@ -32,14 +34,14 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **EnergyPlus** | Building Physics | Whole-building annual energy consumption, HVAC thermal | Process-Isolated CLI | EnergyPlus epJSON/IDF | CSV, SQL results | Single-thread | **BENCHMARK ADAPTER + JOB EXECUTION** (steady-state zone load; `energyplus_case`) |
 | **ngspice** | Electronics / ECAD | Transient, AC small-signal, DC operating point SPICE | C ABI / Process-Isolated | SPICE Netlist (`.cir`) | Raw vector data, CSV | Fast stack | **BENCHMARK ADAPTER + job execution** (`spice_netlist`) |
 | **KiCad CLI** | Electronics / ECAD | PCB design rule check (DRC), Gerber generation | Process-Isolated CLI | `.kicad_pcb`, `.kicad_sch` | Gerber, Excellon drill | 2 GB RAM | **BENCHMARK ADAPTER** (constructed clearance counts) |
-| **pandapower** | Electrical Power | Balanced 3-phase AC load flow, short circuit calculation | Python Subprocess IPC | JSON grid topology | Bus voltages, branch loads | 2 GB RAM | **BENCHMARK ADAPTER** |
+| **pandapower** | Electrical Power | Balanced 3-phase AC load flow, short circuit calculation | Python Subprocess IPC | JSON grid topology | Bus voltages, branch loads | 2 GB RAM | **BENCHMARK ADAPTER + job execution** (`pandapower_network`) |
 | **OpenDSS** | Electrical Power | Distribution feeder simulation, PV/storage hosting capacity | C ABI / Subprocess | OpenDSS script | Line losses, profile charts | 4 GB RAM | **BENCHMARK ADAPTER** |
 | **Cantera** | Chemical Engineering| Gas-phase kinetics, equilibrium, 1D laminar flames | Python / C++ Bridge | YAML / CTI mechanism | Species mole fractions | Single-thread | **BENCHMARK ADAPTER** |
 | **DWSIM** | Chemical Engineering| Steady-state chemical process flowsheets, distillation | Process-Isolated CLI | DWSIM flowsheet XML | Stream compositions, enthalpy | 4 Cores, 8 GB | **BENCHMARK ADAPTER** (IAPWS-IF97 enthalpy) |
-| **RDKit** | Molecular Modeling | 2D SMILES parsing, 3D conformer generation, MMFF94 forcefield | C++ ABI / Subprocess | SMILES, SDF, MOL | PDB, 3D MOL coordinates | 2 GB RAM | **BENCHMARK ADAPTER** |
+| **RDKit** | Molecular Modeling | 2D SMILES parsing, 3D conformer generation, MMFF94 forcefield | C++ ABI / Subprocess | SMILES, SDF, MOL | PDB, 3D MOL coordinates | 2 GB RAM | **BENCHMARK ADAPTER + job execution** (`rdkit_smiles`) |
 | **OpenVSP** | Aerospace | Parametric aircraft geometry, vortex lattice aerodynamics | Process-Isolated CLI | `.vsp3`, `.vspscript` | Aero polar data, STL | 4 Cores | **BENCHMARK ADAPTER + JOB EXECUTION** (sphere area and volume; `openvsp_script`) |
 | **JSBSim** | Aerospace | 6-DOF atmospheric flight dynamics simulation | C++ / CLI Subprocess | Flight dynamics model XML | State telemetry CSV | Real-time | **BENCHMARK ADAPTER** |
 | **MuJoCo** | Robotics | Articulated multibody contact physics, forward/inverse dynamics | C ABI / Native Wrapper | MJCF XML, URDF | Generalized coordinates $q$, $\tau$ | 60 FPS real-time | **BENCHMARK ADAPTER** |
-| **EPANET** | Environmental | Water distribution hydraulics, water age, chlorine decay | C ABI / Process-Isolated | EPANET `.inp` | Junction pressures, pipe flows | Fast stack | **BENCHMARK ADAPTER** |
-| **EPA SWMM** | Environmental | Stormwater urban catchment runoff, sewer routing | C ABI / Process-Isolated | SWMM `.inp` | Hydrographs, overflow volume | Fast stack | **BENCHMARK ADAPTER** |
+| **EPANET** | Environmental | Water distribution hydraulics, water age, chlorine decay | C ABI / Process-Isolated | EPANET `.inp` | Junction pressures, pipe flows | Fast stack | **BENCHMARK ADAPTER + job execution** (`epanet_inp`) |
+| **EPA SWMM** | Environmental | Stormwater urban catchment runoff, sewer routing | C ABI / Process-Isolated | SWMM `.inp` | Hydrographs, overflow volume | Fast stack | **BENCHMARK ADAPTER + job execution** (`swmm_inp`) |
 | **MODFLOW** | Geoscience | 3D finite-difference groundwater flow & head calculation | Process-Isolated Subprocess | MODFLOW 6 package files | Head arrays, cell budgets | 4 GB RAM | **BENCHMARK ADAPTER** |

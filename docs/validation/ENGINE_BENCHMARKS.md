@@ -126,14 +126,23 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Three engines have a general job adapter, each through the batch entry point its own
+"run this job". Ten engines have a general job adapter, six through the batch entry point their own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
 `parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
 `parameters.input_deck`, `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
 `parameters.geo`, and `su2` with `job_type: "su2_config"` carrying a `.cfg` in `parameters.config`
-plus the mesh it names in `parameters.mesh`. Each is written to a private work directory and run as
-`ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2` or `SU2_CFD`. The response carries the solver's own
-exit code, its log and the files the run wrote.
+plus the mesh it names in `parameters.mesh`, `energyplus` with `job_type: "energyplus_case"`
+carrying an `epJSON` case and an optional weather file, and `openvsp` with
+`job_type: "openvsp_script"` carrying an AngelScript. Each is written to a private work directory and
+run as `ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2`, `SU2_CFD`, `energyplus` or `vspscript`. The
+response carries the solver's own exit code, its log and the files the run wrote.
+
+Four library engines take their own data format rather than program text: `pandapower` with
+`job_type: "pandapower_network"` carrying a JSON network of buses, external grids, lines and loads;
+`epanet` with `job_type: "epanet_inp"` and `swmm` with `job_type: "swmm_inp"` carrying those
+engines' own `.inp` models; and `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string.
+Each is written to a private file and handed to the library in a separate interpreter, so the job
+carries a network or a molecule and never code.
 
 Measured 2026-12-05 on ngspice 41:
 
@@ -143,7 +152,7 @@ Measured 2026-12-05 on ngspice 41:
 | The same deck again | Same digest and same solved values |
 | Unknown subcircuit (`X1 out 0 nope`) | `422`, `solver_failed`, exit code 1, `Error: unknown subckt: x1 out 0 nope` |
 | Deck absent or over 256 KiB | `400`, `bad_request`, before any solver starts |
-| `pandapower` or an engine with no job adapter | `501`, `unavailable`, message names the supported job types |
+| `openfoam` (no job adapter) | `501`, `unavailable`, `no execution adapter is installed for \`openfoam\`` |
 
 Measured 2026-12-05 on CalculiX 2.23:
 
@@ -209,6 +218,41 @@ The script's *bytes* are not in the digest: OpenVSP stamps a geometry id that ch
 into `comp.csv`, so three runs of the same script wrote the same 836 bytes with three different
 md5 sums. The digest covers the submitted script and the sizes of the files it wrote, and the
 adapter's test asserts that size list is stable across runs.
+
+Measured 2026-12-06 on pandapower 3.2.1:
+
+| Job | Result |
+| --- | --- |
+| The adapter's own two-bus network, submitted as `pandapower_network` | `status: completed`, 1,515 ms, converged in 5 iterations, slack 1.0 pu, loaded bus 0.8798668869081245 pu (the exact quadratic root), 1.0 MW load, line losses 0.12917130661302922 MW, `fnv1a64-32221d9396dd96c2` |
+| The same network again | Same digest and same voltages |
+| A network with no external grid (`{"buses": [{"name": "a", "vn_kv": 1.0}], "loads": [{"bus": "a", "p_mw": 1.0}]}`) | `422`, `solver_failed`: pandapower cannot solve a network with no source |
+| `network` absent, empty, over 256 KiB, not JSON, or declaring no buses | `400`, `bad_request`, before an interpreter starts |
+
+Measured 2026-12-06 on EPANET/WNTR 1.5.0:
+
+| Job | Result |
+| --- | --- |
+| The adapter's one-pipe `.inp` network, submitted as `epanet_inp` | `status: completed`, 1,146 ms, junction `J1` head 97.1062240600586 m and the same pressure, pipe `P1` flow 0.05000000074505806 m³/s at 0.7073515057563782 m/s, `fnv1a64-adca9110b58d3ff1` |
+| The same model again | Same digest and same heads |
+| A model with a junction and no reservoir or pipe | `422`, `solver_failed`: EPANET has no source to solve from |
+| `network` absent, empty, over 256 KiB, or carrying no `[JUNCTIONS]` section | `400`, `bad_request`, before an interpreter starts |
+
+Measured 2026-12-06 on EPA SWMM 5.2.4 (PySWMM 2.0.1):
+
+| Job | Result |
+| --- | --- |
+| The adapter's single-conduit `.inp` model, submitted as `swmm_inp` | `status: completed`, 120 ms, 21,600 routing steps, junction `J1` depth 0.21193229003133884 m, outfall `O1` 0.2120137444446792 m, conduit `C1` flow 0.09999999999999978 m³/s, engine version 5.2.4, `fnv1a64-ab48d469b0ccc154` |
+| The same model again | Same digest and same depths |
+| `network` absent, empty, over 256 KiB, or carrying no `[JUNCTIONS]`/`[CONDUITS]` section | `400`, `bad_request`, before an interpreter starts |
+
+Measured 2026-12-06 on RDKit 2026.9.2:
+
+| Job | Result |
+| --- | --- |
+| Benzene `c1ccccc1`, submitted as `rdkit_smiles` | `status: completed`, 202 ms, formula C6H6, canonical SMILES `c1ccccc1`, exact mass 78.046950192 Da, average mass 78.11399999999999 g/mol, 6 heavy atoms, 1 ring, `fnv1a64-80a6c046f84b6076` |
+| Ethanol `CCO` | `status: completed`, C2H6O, exact mass 46.0418647 Da, 3 heavy atoms, 0 rings |
+| A string RDKit cannot parse (`not a molecule`) | `422`, `solver_failed`, `RDKit could not parse 'not a molecule' as SMILES` |
+| `smiles` absent, empty, over 256 KiB, or spanning more than one line | `400`, `bad_request`, before an interpreter starts |
 
 The digest covers the submitted input and its data files. For ngspice that is every file the deck
 wrote except the log; for CalculiX it is `job.dat` and `job.frd`; for Gmsh it is the `.msh` it wrote;

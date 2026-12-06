@@ -104,20 +104,22 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
   and runs a submitted `openvsp_script`; engines without an adapter still answer `501` with the
   same message. A solver that is installed but times out answers `422` rather than `501`, since the
   job did start.
-- **Remaining risk:** twenty-one engines have a real benchmarked adapter and six execute
-  submitted solver inputs. `/api/engines` now publishes their `job_contracts` (job type plus the
+- **Remaining risk:** twenty-one engines have a real benchmarked adapter and ten execute
+  submitted jobs — six through program text (ngspice, CalculiX, Gmsh, SU2, EnergyPlus, OpenVSP)
+  and four through the engine's own data format (a pandapower JSON network, EPANET and SWMM `.inp`
+  models, an RDKit SMILES string). `/api/engines` now publishes their `job_contracts` (job type plus the
   parameter names the adapter reads, marking an optional one) and the engine manager builds its
-  run actions from them: **Run Job** is enabled only for `ngspice`, `calculix`, `gmsh`, `su2`,
-  `energyplus` and `openvsp`, and opens a submission form holding the input the adapter's tests
+  run actions from them: **Run Job** is enabled only for those ten engines, and opens a submission form holding the input the adapter's tests
   run, so a studio action submits a job the server actually executes and the console prints the
-  solver's own log, warnings and digest. Run actions on the other eighteen engines are disabled and
+  solver's own log, warnings and digest. Run actions on the other fourteen engines are disabled and
   name the reason; a request that bypasses the UI still receives `501`. The form is filled from
   `POST /api/engines/job-template`, which builds a starter input from the active document where the
   job type maps geometry: a Gmsh `.geo` box over the model's axis-aligned bounds and an OpenVSP
   ellipsoid spanning the same bounds, both labelled `source: active_document` and both executed as
   submitted jobs by `job_templates_come_from_the_active_document`; EnergyPlus returns its design-day
   benchmark case labelled `source: adapter_case`, with a note saying it does not describe the model,
-  so that form no longer starts empty. ngspice, CalculiX and SU2 have no honest document mapping
+  so that form no longer starts empty; pandapower, EPANET, SWMM and RDKit likewise open on the case
+  their adapter is benchmarked with. ngspice, CalculiX and SU2 have no honest document mapping
   (a circuit, a finite-element deck and a CFD configuration are not derivable from a solid), so they
   keep the adapter's tested example and the endpoint refuses their job types by name. Text the
   caller has already typed is never overwritten by a template that arrives late.
@@ -181,7 +183,7 @@ Status vocabulary: **verified** (exercised by a test or the live server in this 
 
 | Domain | Status | Evidence / limit |
 | --- | --- | --- |
-| Parametric solid modelling: sketch profiles, extrude (new/join/cut), revolve, planes, undo/redo, rebuild cache | **verified** | 58 HTTP tests, 1,206 full-check assertions; analytic volumes |
+| Parametric solid modelling: sketch profiles, extrude (new/join/cut), revolve, planes, undo/redo, rebuild cache | **verified** | 59 HTTP tests, 1,206 full-check assertions; analytic volumes |
 | 2D drafting: entities, layers, blocks, arrays, trim/extend, constraints, DXF in/out, PDF sheet | **verified** | `cad-drafting` unit + HTTP tests; `pdftotext` extraction |
 | Interchange: STEP AP214 read/write, binary STL, 3MF, glTF, DXF, USD/EDL/FCPXML/LUT export | **verified for written bytes; not round-tripped in a third-party application** | `cad-io` and `atlas-interchange` tests; no external app was driven |
 | CAE: linear static FEA, modal, thermal, plus ~140 analytical engineering models | **verified analytically** | 213 simulation-core tests; cantilever/analytic comparisons. Not a general FEM suite and not independently benchmarked |
@@ -253,7 +255,7 @@ Prior browser measurement (2026-11-25, cited, not re-run): 814 ms first load, 5,
 | PR-005 | **P1, fixed** | No advisory scan had been run | `cargo-deny 0.22.1` scanned the graph: advisories/bans/sources ok; CI advisories job green; report published |
 | PR-006 | P2, fixed | Form controls had no programmatic name | 191/191 named; `scripts/a11y-audit.mjs` enforces it |
 | PR-007 | P2, fixed | Primary commit button was below the fold at 720 px | Sticky footer; `browser-check.mjs` asserts visibility at 720 px |
-| PR-008 | P2, partial | External engine adapters were absent | CalculiX adapter now runs and verifies a real solve (0.40% vs theory, version 2.23); the other engines still refuse with 501 |
+| PR-008 | P2, fixed for adapters | External engine adapters were absent | All 21 external engines now have a benchmarked adapter and `/api/engines/run` executes 10 of them against real solvers (six program-text batch entries, four library data formats); the remaining 11 refuse with `501` naming the job types they support |
 | PR-009 | P2, measured | Large-model performance unmeasured | 10,092-triangle fixture: import 638 ms, `/api/state` 9.3 ms, STL 3.3 ms, RSS 59 MB; headless frame sample 59.4 fps (p50 16.7 ms) on SwiftShader |
 | PR-010 | P2, partial | AI workflows use fixed parameters, not the live document | Results carry `document_revision`; measured volume/bounds/characteristic length are reported, but solvers remain a fixed reference case until a geometry adapter exists |
 | PR-016 | **P0, fixed** | Workflow payloads fabricated toolpaths, media/digital-twin state and an AS9100 certificate | Unimplemented commands return `Unavailable`; tasks fail; status is derived; certificate claim removed |

@@ -6,7 +6,9 @@
 > Twenty-one external projects now have execution adapters (benchmark scope); every other external
 > row is `NO ADAPTER`. Job execution through `/api/engines/run` is wired for whole solver inputs
 > (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`, SU2 `su2_config`,
-> EnergyPlus `energyplus_case`, OpenVSP `openvsp_script`).
+> EnergyPlus `energyplus_case`, OpenVSP `openvsp_script`) and for the engines whose own data
+> format is the entry point (pandapower `pandapower_network`, EPANET `epanet_inp`, SWMM `swmm_inp`,
+> RDKit `rdkit_smiles`).
 > See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This registry catalogs the primary upstream open-source projects evaluated and integrated into the AtlasCAD unified engineering ecosystem. Every project is audited for license compatibility, technical architecture, and integration boundaries.

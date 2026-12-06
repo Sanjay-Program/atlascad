@@ -10,7 +10,7 @@ they have been replaced with the measured state below.
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
 | **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
-those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), `su2` a submitted configuration plus the mesh it names (`su2_config`), `energyplus` a submitted `epJSON` case with an optional weather file (`energyplus_case`), and `openvsp` a submitted AngelScript (`openvsp_script`). Every other job type refuses with `501` and names what is supported. |
+those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), `su2` a submitted configuration plus the mesh it names (`su2_config`), `energyplus` a submitted `epJSON` case with an optional weather file (`energyplus_case`), and `openvsp` a submitted AngelScript (`openvsp_script`). Four library engines take a submitted data file rather than a program: `pandapower` a JSON network (`pandapower_network`), `epanet` and `swmm` their own `.inp` models (`epanet_inp`, `swmm_inp`), and `rdkit` a SMILES string (`rdkit_smiles`). Every other job type refuses with `501` and names what is supported. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
 ## Registry (24 engines)
@@ -29,16 +29,16 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 | `opensees` | Civil / seismic | **BENCHMARK ADAPTER** (`atlas-engine-manager::opensees`) | Refuses (`501`) | Real OpenSeesPy 3.8.0.0 cantilever, tip 1.9047619047612312 mm vs `P L³/(3 E I)` 1.9047619047619047 mm |
 | `energyplus` | Building energy | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::energyplus`, through `energyplus`) | `energyplus_case` simulates the submitted case | Real EnergyPlus 26.2.0 constant-temperature design day over a 110 m² box with fixed film coefficients: 1,381.068 W cooling against the closed-form `G + ΣA·U·ΔT` 1,381.068 W (2.6 × 10⁻¹³ %). A submitted design-day case runs in ~1 s and reports its own exit code, warning and severe counts, the 24 report rows it wrote and a digest that is stable across runs; a case the simulator rejects returns `422` with its own error line |
 | `kicad` | PCB | **BENCHMARK ADAPTER** (`atlas-engine-manager::kicad`, through `kicad-cli pcb drc`) | Refuses (`501`) | Real KiCad 10.0.8 DRC on two constructed boards: three sub-rule gaps report exactly three clearance violations and the compliant board none (0.0 % count error) |
-| `pandapower` | Power systems | **BENCHMARK ADAPTER** (`atlas-engine-manager::pandapower`) | Refuses (`501`) | Real pandapower 3.2.1 two-bus power flow, 2.5e-14 % from the exact voltage root, 5 iterations |
+| `pandapower` | Power systems | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::pandapower`, `execution`) | `pandapower_network` solves the submitted JSON network | Real pandapower 3.2.1 two-bus power flow, 2.5e-14 % from the exact voltage root, 5 iterations; a submitted network solves to the same 0.8798668869 pu root and a network with no source returns `422` |
 | `opendss` | Distribution | **BENCHMARK ADAPTER** (`atlas-engine-manager::opendss`, through OpenDSSDirect) | Refuses (`501`) | Real OpenDSSDirect 0.9.4 three-phase feeder: load bus 0.999356359442962 pu vs the quadratic root 0.9993562956388551 pu (6.4e-6 %), losses 0.6439117296954501 kW vs `3 I² R` 0.643911805562509 kW |
 | `cantera` | Chemical kinetics | **BENCHMARK ADAPTER** (`atlas-engine-manager::cantera`) | Refuses (`501`) | Real Cantera 3.2.0 thermochemistry: methane LHV 802.557 kJ/mol vs the standard 802.3 (0.032 %), flame temperature 2,224.6 K |
 | `dwsim` | Process flowsheet | **BENCHMARK ADAPTER** (`atlas-engine-manager::dwsim`, through `Automation3` on the .NET runtime) | Refuses (`501`) | Real DWSIM 9.0.5 flowsheet built through `Automation3` on .NET 8.0.34: pure water at 120 °C and 1 atm solves to 2716.4707 kJ/kg against the IAPWS-IF97 table 2716.6 kJ/kg (0.0048 %), and the 20 °C liquid state to 84.013 against 83.9 kJ/kg (0.13 %) |
-| `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER** (`atlas-engine-manager::rdkit`) | Refuses (`501`) | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses |
+| `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::rdkit`, `execution`) | `rdkit_smiles` parses the submitted molecule | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses; a submitted `CCO` returns C2H6O and 46.0418647 Da, and a string RDKit cannot parse returns `422` with its own parser message |
 | `openvsp` | Aerospace design | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::openvsp`, through `vspscript`) | `openvsp_script` runs the submitted AngelScript | Real OpenVSP 3.57.1 sphere of radius 1 m as a three-equal-length ellipsoid, tessellated 128 × 128: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %). A submitted script that builds the ellipsoid and writes `comp.csv` runs in 50 ms and returns the interpreter's exit code and the file it wrote; a script that does not compile returns `422` with OpenVSP's own `ERR` line |
 | `jsbsim` | Flight dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::jsbsim`, through the Python bindings) | Refuses (`501`) | Real JSBSim 1.3.3 standard atmosphere at seven altitudes against the 1976 ISA closed form: 0.47 % worst (pressure and density), 0.057 % temperature; no trim result is claimed because its trim solver rejects the bundled models |
 | `mujoco` | Robotics dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::mujoco`) | Refuses (`501`) | Real MuJoCo 4.0.1 free fall: 5.094950949999747 m vs `z₀ − ½ g t²` 5.095 m (9.6e-4 %) |
-| `epanet` | Water hydraulics | **BENCHMARK ADAPTER** (`atlas-engine-manager::epanet`, through WNTR) | Refuses (`501`) | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %) |
-| `swmm` | Stormwater | **BENCHMARK ADAPTER** (`atlas-engine-manager::swmm`, through PySWMM) | Refuses (`501`) | Real EPA SWMM 5.2.4 (PySWMM 2.0.1) conduit run: steady depth 0.21197301723800868 m vs Manning normal depth 0.211986104203291 m (6.2e-3 %), flow 0.09999999999999978 m³/s vs the 0.1 m³/s inflow |
+| `epanet` | Water hydraulics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::epanet`, through WNTR, `execution`) | `epanet_inp` runs the submitted `.inp` network | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %); the submitted `.inp` of the same network solves to 97.1062 m (0.001 %) and a network with no source returns `422` |
+| `swmm` | Stormwater | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::swmm`, through PySWMM, `execution`) | `swmm_inp` routes the submitted `.inp` model | Real EPA SWMM 5.2.4 (PySWMM 2.0.1) conduit run: steady depth 0.21197301723800868 m vs Manning normal depth 0.211986104203291 m (6.2e-3 %), flow 0.09999999999999978 m³/s vs the 0.1 m³/s inflow; the submitted `.inp` of the same conduit routes to the same depth within 5 % and reports the engine's own 5.2.4 version |
 | `modflow` | Groundwater | **BENCHMARK ADAPTER** (`atlas-engine-manager::modflow`, through FloPy) | Refuses (`501`) | Real MODFLOW 6 (Flopy 3.12.0, `mf6` 6.8.1) ten-cell confined aquifer: heads match the linear profile to 1.4e-13 %, boundary inflow 111.11111111111144 m³/day vs Darcy's law 111.11111111111111 m³/day |
 | `occt` | B-Rep kernel | **BENCHMARK ADAPTER** (`atlas-engine-manager::occt`, through pythonocc-core) | Refuses (`501`) | Real OCCT 8.0.1.2 boolean cut: volume 21,738.05328941535 mm³ vs `a·b·c − πr²h` 21,738.053289415348 mm³ (1.7e-14 %), surface area and centre of mass checked too |
 
@@ -53,9 +53,11 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 - No registry entry is left without an execution adapter. `/api/engines/run` executes a job for
   `ngspice` (a submitted `spice_netlist` deck), `calculix` (a submitted `calculix_input_deck`),
   `gmsh` (a submitted `gmsh_geo_mesh` script), `su2` (a submitted `su2_config` plus its mesh),
-  `energyplus` (a submitted `energyplus_case` with an optional weather file) and `openvsp` (a
-  submitted `openvsp_script`); for the other engines it refuses with `501` and names the job types
-  that engine supports, rather than returning a benchmark dressed as a job.
+  `energyplus` (a submitted `energyplus_case` with an optional weather file), `openvsp` (a
+  submitted `openvsp_script`), `pandapower` (a submitted `pandapower_network`), `epanet` and
+  `swmm` (their submitted `.inp` models) and `rdkit` (a submitted `rdkit_smiles` molecule); for the
+  other engines it refuses with `501` and names the job types that engine supports, rather than
+  returning a benchmark dressed as a job.
 
 ## Job execution contract
 
@@ -76,7 +78,8 @@ build a valid submission without guessing, and the studio's engine manager uses 
 | The solver is installed but failed to start, exceeded its timeout, or could not be read | `422` | `status: failed`, `error.kind: solver_failed`, the process error |
 | No installed solver | `501` | `unavailable`, message names the missing binary and says `no solver was run` |
 
-Six engines answer today, each through its own batch entry point:
+Ten engines answer today, six through a batch entry point that takes program text and four
+through their own data format:
 
 | Engine | `job_type` | Parameter | What runs |
 | --- | --- | --- | --- |
@@ -86,6 +89,10 @@ Six engines answer today, each through its own batch entry point:
 | `su2` | `su2_config` | `parameters.config` + `parameters.mesh` | `SU2_CFD job.cfg` on the submitted config, with the mesh written under the name its `MESH_FILENAME` entry gives |
 | `energyplus` | `energyplus_case` | `parameters.epjson` (+ optional `parameters.epw`) | `energyplus -d out job.epJSON`, with `-w job.epw` when a weather file is submitted |
 | `openvsp` | `openvsp_script` | `parameters.script` | `vspscript -script job.vspscript` on the submitted AngelScript |
+| `pandapower` | `pandapower_network` | `parameters.network` | `pandapower.from_json`-style building of the submitted JSON network (`buses`, `ext_grids`, `lines`, `loads`) and `pp.runpp` |
+| `epanet` | `epanet_inp` | `parameters.network` | `wntr.network.WaterNetworkModel(job.inp)` + `EpanetSimulator(...).run_sim()` on the submitted model |
+| `swmm` | `swmm_inp` | `parameters.network` | `pyswmm.Simulation(job.inp)` stepped to the model's end time |
+| `rdkit` | `rdkit_smiles` | `parameters.smiles` | `Chem.MolFromSmiles` plus `Descriptors.ExactMolWt`/`MolWt` and the ring and formula descriptors |
 
 Each deck and case is capped at 256 KiB, an SU2 mesh at 4 MiB and a weather file at 4 MiB; each is
 written to a private work directory, and run with a timeout clamped to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
@@ -94,7 +101,10 @@ endpoint sits behind the same defences as the rest of the studio API (same-origi
 when the studio is not on loopback). A CalculiX deck must open with a `*` keyword card and a Gmsh
 script must contain a `;` terminated statement; either is refused with `400` before the solver
 starts. An SU2 configuration must name its mesh (`MESH_FILENAME`) with a bare file name, so a
-request cannot write outside its own work directory; a path is refused with `400`.
+request cannot write outside its own work directory; a path is refused with `400`. A pandapower
+network must parse as a JSON object with at least one bus, an EPANET model must carry a
+`[JUNCTIONS]` section, a SWMM model `[JUNCTIONS]` and `[CONDUITS]`, and a molecule must be a
+single SMILES line; each is refused with `400` before an interpreter starts.
 
 `provenance_hash` digests the submitted input and the data files it wrote: for ngspice every
 produced file except the log, for CalculiX `job.dat` plus `job.frd`, for Gmsh the `.msh` it wrote,
@@ -117,14 +127,19 @@ submission form should start from, plus where that text came from:
 | `gmsh_geo_mesh` | `active_document` | a `.geo` script meshing a box over the model's axis-aligned bounds, e.g. `Box(1) = {0, 0, 0, 40, 30, 10};` for a 40 × 30 × 10 mm body |
 | `openvsp_script` | `active_document` | an AngelScript building an ellipsoid that spans the same bounds, centred on them, and writing `comp.csv` |
 | `energyplus_case` | `adapter_case` | the design-day case the EnergyPlus adapter is benchmarked with, because a B-rep body has no honest mapping to thermal surfaces |
+| `pandapower_network` | `adapter_case` | the two-bus JSON network the pandapower adapter is benchmarked with |
+| `epanet_inp` | `adapter_case` | the one-pipe `.inp` network the EPANET adapter is benchmarked with |
+| `swmm_inp` | `adapter_case` | the single-conduit `.inp` model the SWMM adapter is benchmarked with |
+| `rdkit_smiles` | `adapter_case` | benzene, the molecule the RDKit adapter is benchmarked with |
 | anything else | — | `400 bad_request`, naming the job types that do have a template |
 
 The response also carries `notes` stating what the template is and is not (a box is only exact for
-a box; the EnergyPlus case does not describe the model). The studio's engine manager asks for the
+a box; the EnergyPlus, pandapower, EPANET, SWMM and RDKit cases do not describe the model). The studio's engine manager asks for the
 template when it opens a submission form and fills the parameters with it, leaving text the caller
 has already typed untouched; without a template the form keeps the adapter's tested example. Both
-geometry templates are executed by the HTTP test as submitted jobs, so a template the solver rejects
-would fail the suite.
+geometry templates and all four library templates are executed by the HTTP tests as submitted jobs,
+so a template the solver rejects, or whose text drifts from what its adapter's tests run, would fail
+the suite.
 
 Adding an engine means implementing a process adapter that runs the real binary and parses its
 output, then verifying it against a closed-form or published reference. Registering a row in the

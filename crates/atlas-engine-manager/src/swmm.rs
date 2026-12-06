@@ -70,6 +70,112 @@ pub struct SwmmBenchmark {
     pub provenance_hash: String,
 }
 
+/// Verified result of one submitted SWMM model.
+#[derive(Debug, Clone, Serialize)]
+pub struct SwmmJob {
+    /// PySWMM version that drove the engine.
+    pub solver_version: String,
+    /// SWMM engine version reported by its own toolkit.
+    pub engine_version: String,
+    pub executable: String,
+    /// Reporting steps the router advanced through.
+    pub steps: u64,
+    /// Node depths at the end of the run, in metres.
+    pub nodes: Vec<SwmmNodeResult>,
+    /// Link flows at the end of the run, in m³/s.
+    pub links: Vec<SwmmLinkResult>,
+    pub log: String,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted model and the solver's stdout.
+    pub provenance_hash: String,
+}
+
+/// One node of a submitted SWMM model, as the router left it.
+#[derive(Debug, Clone, Serialize)]
+pub struct SwmmNodeResult {
+    pub name: String,
+    pub depth_m: f64,
+}
+
+/// One link of a submitted SWMM model, as the router left it.
+#[derive(Debug, Clone, Serialize)]
+pub struct SwmmLinkResult {
+    pub name: String,
+    pub flow_m3_s: f64,
+}
+
+/// The single-conduit model the benchmark routes, written as an EPA SWMM `.inp` file.
+///
+/// SWMM's own input format is the general entry point: the file a modeller would hand to `swmm5`
+/// is the job input, and PySWMM drives the same engine from it.
+#[must_use]
+pub fn example_network() -> &'static str {
+    r#"[TITLE]
+AtlasCAD single-conduit network
+
+[OPTIONS]
+FLOW_UNITS CMS
+INFILTRATION HORTON
+FLOW_ROUTING DYNWAVE
+START_DATE 01/01/2020
+START_TIME 00:00:00
+REPORT_START_DATE 01/01/2020
+REPORT_START_TIME 00:00:00
+END_DATE 01/01/2020
+END_TIME 06:00:00
+SWEEP_START 01/01
+SWEEP_END 12/31
+DRY_DAYS 0
+REPORT_STEP 00:01:00
+WET_STEP 00:05:00
+DRY_STEP 01:00:00
+ROUTING_STEP 0:00:01
+ALLOW_PONDING NO
+INERTIAL_DAMPING PARTIAL
+VARIABLE_STEP 0.75
+LENGTHENING_STEP 0
+MIN_SURFAREA 12.557
+NORMAL_FLOW_LIMITED BOTH
+SKIP_STEADY_STATE NO
+FORCE_MAIN_EQUATION H-W
+LINK_OFFSETS DEPTH
+MIN_SLOPE 0
+IGNORE_RAINFALL NO
+MAX_TRIALS 8
+HEAD_TOLERANCE 0.0015
+SYS_FLOW_TOL 5
+LAT_FLOW_TOL 5
+MINIMUM_STEP 0.5
+THREADS 1
+
+[EVAPORATION]
+CONSTANT 0.0
+DRY_ONLY NO
+
+[JUNCTIONS]
+J1 10.0 3.0 0.0 0.0 0.0
+
+[OUTFALLS]
+O1 9.5 FREE NO
+
+[CONDUITS]
+C1 J1 O1 100 0.013 0 0 0 0
+
+[XSECTIONS]
+C1 CIRCULAR 0.5 0 0 0 1
+
+[DWF]
+J1 FLOW 0.1
+
+[REPORT]
+INPUT NO
+CONTROLS NO
+AVERAGES NO
+NODES ALL
+LINKS ALL
+"#
+}
+
 /// The interpreter and the PySWMM version, when the module is importable.
 #[must_use]
 pub fn available() -> Option<(PathBuf, String)> {
@@ -134,6 +240,106 @@ pub fn run_normal_depth_benchmark(timeout: Duration) -> Result<SwmmBenchmark, St
         elapsed_ms: elapsed_ms.max(1),
         provenance_hash: provenance(&[benchmark_script().as_bytes(), stdout.as_bytes()]),
     })
+}
+
+/// Route a submitted SWMM `.inp` model and report the depths and flows the engine wrote.
+pub fn run_network(text: &str, timeout: Duration) -> Result<SwmmJob, String> {
+    let (executable, version) = available().ok_or(
+        "pyswmm is not importable: set ATLAS_PYTHON to an interpreter with PySWMM installed",
+    )?;
+    let started = Instant::now();
+    let (result, stdout) = python::run_json_with_input(job_script(), "model.inp", text, timeout)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let nodes = result
+        .get("nodes")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("the solver output has no node results")?
+        .iter()
+        .map(|node| {
+            Ok(SwmmNodeResult {
+                name: node
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or("a node result has no name")?
+                    .to_string(),
+                depth_m: python::number(node, "depth_m")?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let links = result
+        .get("links")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("the solver output has no link results")?
+        .iter()
+        .map(|link| {
+            Ok(SwmmLinkResult {
+                name: link
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or("a link result has no name")?
+                    .to_string(),
+                flow_m3_s: python::number(link, "flow_m3_s")?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let engine_version = result
+        .get("engine_version")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("SWMM reported no engine version")?
+        .to_string();
+    let steps = python::number(&result, "steps")? as u64;
+    if steps == 0 {
+        return Err("SWMM advanced through no reporting steps".to_string());
+    }
+
+    let provenance_hash = provenance(&[text.as_bytes(), stdout.as_bytes()]);
+    Ok(SwmmJob {
+        solver_version: version,
+        engine_version,
+        executable: executable.display().to_string(),
+        steps,
+        nodes,
+        links,
+        log: stdout,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash,
+    })
+}
+
+/// Open the submitted model with PySWMM, route it and print the final depths and flows.
+fn job_script() -> &'static str {
+    r#"import json
+import os
+
+from pyswmm import Links, Nodes, Simulation
+from swmm.toolkit import solver
+
+path = os.environ["ATLAS_JOB_INPUT"]
+steps = 0
+with Simulation(path) as simulation:
+    nodes = Nodes(simulation)
+    links = Links(simulation)
+    version = int(solver.swmm_get_version())
+    for _ in simulation:
+        steps += 1
+    node_ids = [node.nodeid for node in Nodes(simulation)]
+    link_ids = [link.linkid for link in Links(simulation)]
+    node_results = [
+        {"name": str(node_id), "depth_m": float(nodes[node_id].depth)} for node_id in node_ids
+    ]
+    link_results = [
+        {"name": str(link_id), "flow_m3_s": float(links[link_id].flow)} for link_id in link_ids
+    ]
+
+# SWMM packs its version as major·10000 + minor·1000 + patch, so 52004 is 5.2.4.
+print(json.dumps({
+    "engine_version": "%d.%d.%d" % (version // 10000, version // 1000 % 10, version % 1000),
+    "steps": steps,
+    "nodes": node_results,
+    "links": link_results,
+}))
+"#
 }
 
 /// Discharge of a partly full circular conduit at central angle `theta`, in m³/s.
@@ -292,6 +498,39 @@ mod tests {
         assert!((circular_flow_m3_s(theta) - INFLOW_M3_S).abs() < 1e-12);
         // The test case must stay partly full, where the wetted geometry actually matters.
         assert!(depth < PIPE_DIAMETER_M);
+    }
+
+    #[test]
+    fn a_submitted_inp_model_routes_to_the_normal_depth() -> Result<(), Box<dyn std::error::Error>>
+    {
+        if available().is_none() {
+            eprintln!("SKIP: pyswmm is not importable in this environment");
+            return Ok(());
+        }
+        let run = run_network(example_network(), Duration::from_secs(300))
+            .map_err(std::io::Error::other)?;
+        assert!(run.steps > 300, "steps: {}", run.steps);
+        assert_eq!(run.nodes.len(), 2);
+        assert_eq!(run.links.len(), 1);
+        let junction = run
+            .nodes
+            .iter()
+            .find(|node| node.name == "J1")
+            .ok_or("the submitted model defines junction J1")?;
+        let analytic = analytic_normal_depth_m();
+        assert!(
+            (junction.depth_m - analytic).abs() / analytic < 0.05,
+            "submitted model routed {} m against Manning normal depth {analytic} m",
+            junction.depth_m
+        );
+        assert!(
+            (run.links[0].flow_m3_s - INFLOW_M3_S).abs() / INFLOW_M3_S < 1e-6,
+            "the conduit carries {} m³/s against the {} m³/s inflow",
+            run.links[0].flow_m3_s,
+            INFLOW_M3_S
+        );
+        assert!(run.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
     }
 
     #[test]
