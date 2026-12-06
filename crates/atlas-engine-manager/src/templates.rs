@@ -21,10 +21,13 @@
 //! that would not be an invention, so their form keeps the adapter's example text.
 
 use crate::execution::{
-    CANTERA_JOB_TYPE, ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, MUJOCO_JOB_TYPE,
-    OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
+    CANTERA_JOB_TYPE, ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, IFC_JOB_TYPE,
+    KICAD_JOB_TYPE, MUJOCO_JOB_TYPE, OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE,
+    RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
 };
-use crate::{cantera, energyplus, epanet, mujoco, openfoam, pandapower, rdkit, swmm};
+use crate::{
+    cantera, energyplus, epanet, ifcopenshell, kicad, mujoco, openfoam, pandapower, rdkit, swmm,
+};
 use serde::Serialize;
 
 /// Every job type this module can start a form with.
@@ -39,6 +42,8 @@ const SUPPORTED_TEMPLATES: &[&str] = &[
     OPENFOAM_JOB_TYPE,
     MUJOCO_JOB_TYPE,
     CANTERA_JOB_TYPE,
+    KICAD_JOB_TYPE,
+    IFC_JOB_TYPE,
 ];
 
 /// The document's axis-aligned bounds, in millimetres.
@@ -151,6 +156,8 @@ pub fn template(
         OPENFOAM_JOB_TYPE => Ok(openfoam_case()),
         MUJOCO_JOB_TYPE => Ok(mujoco_model()),
         CANTERA_JOB_TYPE => Ok(cantera_mixture()),
+        KICAD_JOB_TYPE => Ok(kicad_board()),
+        IFC_JOB_TYPE => Ok(ifc_model()),
         other => Err(TemplateError::Unsupported(other.to_string())),
     }
 }
@@ -440,6 +447,50 @@ pub fn cantera_mixture() -> Template {
     }
 }
 
+/// The board the KiCad adapter is benchmarked with: three track pairs under the clearance rule.
+#[must_use]
+pub fn kicad_board() -> Template {
+    Template {
+        engine_id: "kicad",
+        job_type: KICAD_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "board",
+            text: kicad::example_board(),
+        }],
+        notes: vec![
+            "This is the board the KiCad adapter is benchmarked with: three pairs of tracks on \
+             separate nets whose gaps violate the default 0.20 mm clearance."
+                .to_string(),
+            "A CAD solid has no copper, nets or footprints, so the text is a verified starting \
+             point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
+/// The IFC4 wall the IfcOpenShell adapter builds and re-meshes.
+#[must_use]
+pub fn ifc_model() -> Template {
+    Template {
+        engine_id: "ifcopenshell",
+        job_type: IFC_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "model",
+            text: ifcopenshell::example_model().to_string(),
+        }],
+        notes: vec![
+            "This is the model the IfcOpenShell adapter is benchmarked with: an IFC4 wall 2 × 0.2 \
+             × 3 m extruded from a rectangle."
+                .to_string(),
+            "A CAD solid carries no IFC entities, so the text is a verified starting point, not a \
+             model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
 /// Compact fixed-precision number for solver scripts: no exponent, no trailing zeros.
 fn quantity(value: f64) -> String {
     let rounded = (value * 1e6).round() / 1e6;
@@ -561,6 +612,8 @@ mod tests {
             (OPENFOAM_JOB_TYPE, "openfoam", "case"),
             (MUJOCO_JOB_TYPE, "mujoco", "model"),
             (CANTERA_JOB_TYPE, "cantera", "mixture"),
+            (KICAD_JOB_TYPE, "kicad", "board"),
+            (IFC_JOB_TYPE, "ifcopenshell", "model"),
         ] {
             let template = template(job_type, "studio", None).map_err(|_| "template")?;
             assert_eq!(template.engine_id, engine_id, "{job_type}");
@@ -616,6 +669,17 @@ mod tests {
         let cantera = template(CANTERA_JOB_TYPE, "studio", None).map_err(|_| "template")?;
         let mixture: serde_json::Value = serde_json::from_str(&cantera.parameters[0].text)?;
         assert!(mixture.get("composition").is_some(), "{mixture}");
+        // The KiCad template is a board file and the IFC one a STEP file.
+        let kicad = template(KICAD_JOB_TYPE, "studio", None).map_err(|_| "template")?;
+        assert!(
+            kicad.parameters[0].text.starts_with("(kicad_pcb"),
+            "{kicad:?}"
+        );
+        let ifc = template(IFC_JOB_TYPE, "studio", None).map_err(|_| "template")?;
+        assert!(
+            ifc.parameters[0].text.contains("IFCWALL"),
+            "the template must be the adapter's wall"
+        );
         Ok(())
     }
 

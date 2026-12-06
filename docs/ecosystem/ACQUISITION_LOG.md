@@ -24,8 +24,9 @@ with its mesh, `energyplus` a submitted `energyplus_case` with an optional weath
 `openvsp` a submitted `openvsp_script` — plus the engines whose own data format is the entry point:
 `pandapower` a submitted `pandapower_network`, `epanet` an `epanet_inp` model, `swmm` a `swmm_inp`
 model, `rdkit` an `rdkit_smiles` molecule, `openfoam` an `openfoam_case` (a whole case directory),
-`mujoco` a `mujoco_model` MJCF and `cantera` a `cantera_mixture`. The other engines refuse with
-`501` and name the job types they support.
+`mujoco` a `mujoco_model` MJCF, `cantera` a `cantera_mixture`, `kicad` a `kicad_pcb` board and
+`ifcopenshell` an `ifc_file` model. The other engines refuse with `501` and name the job types they
+support.
 
 ## Researched, not integrated
 

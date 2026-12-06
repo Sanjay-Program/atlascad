@@ -55,7 +55,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **IfcOpenShell** | `github.com/IfcOpenShell/IfcOpenShell` | `v0.7.0` | LGPL-3.0 | C++ / Python | OpenBIM IFC2x3 / IFC4 parser, geometry extractor, and serializer | C ABI / CLI parser adapter | **BENCHMARK ADAPTER** |
+| **IfcOpenShell** | `github.com/IfcOpenShell/IfcOpenShell` | `v0.7.0` | LGPL-3.0 | C++ / Python | OpenBIM IFC2x3 / IFC4 parser, geometry extractor, and serializer | C ABI / CLI parser adapter | **BENCHMARK ADAPTER + job execution** (`ifc_file`) |
 | **QGIS / GDAL** | `github.com/OSGeo/gdal` | `v3.9.0` | MIT / X11 | C++ | Geospatial raster/vector translation, terrain DEM import | Native library bindings / CLI | **NO ADAPTER** |
 | **EnergyPlus** | `github.com/NREL/EnergyPlus` | `26.2.0` | BSD-3-Clause | C++ | Building whole-energy simulation, thermal comfort, HVAC sizing | IDF/epJSON generator + CLI runner | **BENCHMARK ADAPTER** (steady-state zone load) |
 | **OpenGeoSys** | `github.com/ufz/ogs` | `6.5.2` | BSD-3-Clause | C++ | Geotechnical, groundwater, and subsurface mechanics | Subprocess solver adapter | **RESEARCHED** |
@@ -67,7 +67,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **ngspice** | `github.com/ngspice/ngspice` / `ngspice.sourceforge.io` | `ngspice-43` | BSD-3-Clause / LGPL | C | Mixed-signal SPICE analog/digital circuit simulation | Shared library (`libngspice`) / CLI | **BENCHMARK ADAPTER** |
-| **KiCad** | `gitlab.com/kicad/code/kicad` / `github.com/KiCad/kicad-source-mirror` | `8.0.2` | GPL-3.0+ | C++ | Schematic capture, PCB layout, Gerber generation | File parser & CLI tool runner | **NO ADAPTER** |
+| **KiCad** | `gitlab.com/kicad/code/kicad` / `github.com/KiCad/kicad-source-mirror` | `8.0.2` | GPL-3.0+ | C++ | Schematic capture, PCB layout, Gerber generation | File parser & CLI tool runner | **BENCHMARK ADAPTER + job execution** (`kicad_pcb`) |
 | **pandapower**| `github.com/e2nIEE/pandapower` | `v2.14.11` | BSD-3-Clause | Python | Electrical power grid power flow, short-circuit, and state estimation | Python IPC bridge | **BENCHMARK ADAPTER** |
 | **OpenDSS** | `github.com/tshort/OpenDSS` | `v9.6.1` | BSD-3-Clause | Pascal / C ABI | Distribution system power flow and renewable integration | C ABI (`dss_capi`) | **BENCHMARK ADAPTER** |
 | **Xyce** | `github.com/Xyce/Xyce` | `7.8` | GPL-3.0 | C++ | Massively parallel SPICE circuit simulation | CLI subprocess | **RESEARCHED** |

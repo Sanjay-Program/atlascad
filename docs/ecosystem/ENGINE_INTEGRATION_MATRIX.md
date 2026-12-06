@@ -12,8 +12,9 @@
 > `openvsp` submitted `openvsp_script` scripts through `/api/engines/run`, while `pandapower`
 > solves submitted `pandapower_network` JSON networks, `EPANET` and `SWMM` route their submitted
 > `epanet_inp`/`swmm_inp` models, `RDKit` parses a submitted `rdkit_smiles` molecule, `OpenFOAM`
-> runs a submitted `openfoam_case` directory, `MuJoCo` steps a submitted `mujoco_model` and
-> `Cantera` equilibrates a submitted `cantera_mixture`. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
+> runs a submitted `openfoam_case` directory, `MuJoCo` steps a submitted `mujoco_model`,
+> `Cantera` equilibrates a submitted `cantera_mixture`, `KiCad` checks a submitted `kicad_pcb`
+> board and `IfcOpenShell` reads a submitted `ifc_file` model. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
 
@@ -31,11 +32,11 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **CalculiX (`ccx`)** | Structural FEA | Non-linear static, dynamic contact, cyclic plasticity | Process-Isolated Subprocess | CalculiX `.inp` | FRD, DAT, VTK | 8 Cores, 16 GB | **BENCHMARK ADAPTER + job execution** (`calculix_input_deck`) |
 | **OpenFOAM** | Fluid Dynamics (CFD)| Incompressible/compressible Navier-Stokes, k-epsilon turbulence | Process-Isolated Subprocess | BlockMesh/SnappyHexMesh Case | OpenFOAM field data, VTK | Multi-core MPI | **BENCHMARK ADAPTER + job execution** (`openfoam_case`) |
 | **SU2** | Aerodynamics | Transonic airfoil analysis, Euler/RANS, lift/drag polar | Process-Isolated Subprocess | `.su2` mesh, `.cfg` config | Surface CSV, Flow VTU | Multi-core | **BENCHMARK ADAPTER + JOB EXECUTION** (Mach 2 ramp; `su2_config`) |
-| **IfcOpenShell** | Architecture & BIM | IFC2x3 / IFC4 OpenBIM parsing, geometric decomposition | Process-Isolated / C ABI | `.ifc`, `.ifcxml` | Wavefront OBJ, glTF, JSON | 4 GB RAM | **BENCHMARK ADAPTER** |
+| **IfcOpenShell** | Architecture & BIM | IFC2x3 / IFC4 OpenBIM parsing, geometric decomposition | Process-Isolated / C ABI | `.ifc`, `.ifcxml` | Wavefront OBJ, glTF, JSON | 4 GB RAM | **BENCHMARK ADAPTER + job execution** (`ifc_file`) |
 | **OpenSees** | Civil & Structural | Non-linear frame analysis, seismic response spectra | Process-Isolated CLI | OpenSees Tcl / Python script | Displacement time-history | 2 Cores | **BENCHMARK ADAPTER** |
 | **EnergyPlus** | Building Physics | Whole-building annual energy consumption, HVAC thermal | Process-Isolated CLI | EnergyPlus epJSON/IDF | CSV, SQL results | Single-thread | **BENCHMARK ADAPTER + JOB EXECUTION** (steady-state zone load; `energyplus_case`) |
 | **ngspice** | Electronics / ECAD | Transient, AC small-signal, DC operating point SPICE | C ABI / Process-Isolated | SPICE Netlist (`.cir`) | Raw vector data, CSV | Fast stack | **BENCHMARK ADAPTER + job execution** (`spice_netlist`) |
-| **KiCad CLI** | Electronics / ECAD | PCB design rule check (DRC), Gerber generation | Process-Isolated CLI | `.kicad_pcb`, `.kicad_sch` | Gerber, Excellon drill | 2 GB RAM | **BENCHMARK ADAPTER** (constructed clearance counts) |
+| **KiCad CLI** | Electronics / ECAD | PCB design rule check (DRC), Gerber generation | Process-Isolated CLI | `.kicad_pcb`, `.kicad_sch` | Gerber, Excellon drill | 2 GB RAM | **BENCHMARK ADAPTER + job execution** (`kicad_pcb`) |
 | **pandapower** | Electrical Power | Balanced 3-phase AC load flow, short circuit calculation | Python Subprocess IPC | JSON grid topology | Bus voltages, branch loads | 2 GB RAM | **BENCHMARK ADAPTER + job execution** (`pandapower_network`) |
 | **OpenDSS** | Electrical Power | Distribution feeder simulation, PV/storage hosting capacity | C ABI / Subprocess | OpenDSS script | Line losses, profile charts | 4 GB RAM | **BENCHMARK ADAPTER** |
 | **Cantera** | Chemical Engineering| Gas-phase kinetics, equilibrium, 1D laminar flames | Python / C++ Bridge | YAML / CTI mechanism | Species mole fractions | Single-thread | **BENCHMARK ADAPTER + job execution** (`cantera_mixture`) |

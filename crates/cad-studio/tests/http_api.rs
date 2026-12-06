@@ -3887,7 +3887,9 @@ fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::erro
 
 #[test]
 fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::Error>> {
-    use atlas_engine_manager::{cantera, epanet, mujoco, openfoam, pandapower, rdkit, swmm};
+    use atlas_engine_manager::{
+        cantera, epanet, ifcopenshell, kicad, mujoco, openfoam, pandapower, rdkit, swmm,
+    };
     let (_dir, _path, handle) = fixture("library_jobs", [40.0, 30.0, 10.0])?;
     let addr = handle.addr();
 
@@ -3900,6 +3902,8 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
         ("openfoam_case", "openfoam"),
         ("mujoco_model", "mujoco"),
         ("cantera_mixture", "cantera"),
+        ("kicad_pcb", "kicad"),
+        ("ifc_file", "ifcopenshell"),
     ] {
         let body = format!(r#"{{"job_type":"{job_type}"}}"#);
         let template = post(addr, "/api/engines/job-template", &body)?;
@@ -4092,6 +4096,67 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
             r#"{"engine_id":"mujoco","job_type":"mujoco_model","parameters":{"model":"<mujoco><worldbody></mujoco>"}}"#,
         )?;
         assert_eq!(rejected.status, 422);
+    }
+
+    if kicad::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"kicad_pcb"}"#,
+        )?;
+        let template = json(&template)?;
+        let board = template["parameters"]["board"].as_str().ok_or("board")?;
+        let request_body = serde_json::json!({
+            "engine_id": "kicad",
+            "job_type": "kicad_pcb",
+            "parameters": { "board": board }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(
+            run["metrics"]["by_type"]["clearance"].as_u64(),
+            Some(3),
+            "{text}"
+        );
+        // A file that is not a board is refused before the checker runs.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"kicad","job_type":"kicad_pcb","parameters":{"board":"(kicad_sch (version 20241229))"}}"#,
+        )?;
+        assert_eq!(rejected.status, 400);
+    }
+
+    if ifcopenshell::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"ifc_file"}"#,
+        )?;
+        let template = json(&template)?;
+        let model = template["parameters"]["model"].as_str().ok_or("model")?;
+        let request_body = serde_json::json!({
+            "engine_id": "ifcopenshell",
+            "job_type": "ifc_file",
+            "parameters": { "model": model }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["schema"], "IFC4");
+        assert_eq!(run["metrics"]["by_type"]["IfcWall"].as_u64(), Some(1));
+        let volume = run["metrics"]["volume_m3"].as_f64().ok_or("volume_m3")?;
+        assert!((volume - 1.2).abs() < 1e-9, "{volume}");
+        // A file that is not IFC is refused before the library reads it.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"ifcopenshell","job_type":"ifc_file","parameters":{"model":"<ifc/>"}}"#,
+        )?;
+        assert_eq!(rejected.status, 400);
     }
 
     if cantera::available().is_some() {
@@ -4498,6 +4563,8 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
             "energyplus",
             "epanet",
             "gmsh",
+            "ifcopenshell",
+            "kicad",
             "mujoco",
             "ngspice",
             "openfoam",

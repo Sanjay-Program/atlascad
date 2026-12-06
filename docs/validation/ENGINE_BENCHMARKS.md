@@ -126,7 +126,7 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Thirteen engines have a general job adapter, six through the batch entry point their own
+"run this job". Fifteen engines have a general job adapter, six through the batch entry point their own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
 `parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
 `parameters.input_deck`, `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
@@ -137,16 +137,17 @@ carrying an `epJSON` case and an optional weather file, and `openvsp` with
 run as `ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2`, `SU2_CFD`, `energyplus` or `vspscript`. The
 response carries the solver's own exit code, its log and the files the run wrote.
 
-Seven library engines take their own data format rather than program text: `pandapower` with
+Nine engines take their own data format rather than program text: `pandapower` with
 `job_type: "pandapower_network"` carrying a JSON network of buses, external grids, lines and loads;
 `epanet` with `job_type: "epanet_inp"` and `swmm` with `job_type: "swmm_inp"` carrying those
 engines' own `.inp` models; `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string;
 `openfoam` with `job_type: "openfoam_case"` carrying a whole case directory as a JSON object of
 case-relative path to file text; `mujoco` with `job_type: "mujoco_model"` carrying an MJCF model;
-and `cantera` with `job_type: "cantera_mixture"` carrying a mechanism name, a composition and the
-state to hold fixed. Each is written to a private file (or, for OpenFOAM, a private directory) and
-handed to the library in a separate interpreter, so the job carries a network, a case, a model or a
-molecule and never code.
+`cantera` with `job_type: "cantera_mixture"` carrying a mechanism name, a composition and the state
+to hold fixed, `ifcopenshell` with `job_type: "ifc_file"` carrying an IFC STEP file, and `kicad`
+with `job_type: "kicad_pcb"` carrying a board, which its binary checks directly. Each is written to
+a private file (or, for OpenFOAM, a private directory) and handed to the engine, so the job carries
+a network, a case, a model, a board or a molecule and never code.
 
 Measured 2026-12-05 on ngspice 41:
 
@@ -295,6 +296,33 @@ Measured 2026-12-06 on Cantera 3.2.0:
 | A composition the mechanism does not contain (`XX:1`) | `422`, `solver_failed`, Cantera's own error text |
 | `../../etc/passwd` as the mechanism | `400`, `bad_request`: a mechanism is a name in Cantera's data directory, not a path |
 | No `composition`, or a non-positive `temperature_k` | `400`, `bad_request`, before an interpreter starts |
+
+Measured 2026-12-06 on KiCad 10.0.8 (the Flatpak build):
+
+| Job | Result |
+| --- | --- |
+| The adapter's 988-byte board (three track pairs under the 0.20 mm clearance), submitted as `kicad_pcb` | `status: completed`, 825 ms, exit 0, 3 `clearance` errors at 0.05 / 0.10 / 0.15 mm actual gap, 6 `track_dangling` warnings for its floating ends, `fnv1a64-857208843ec8fedd` |
+| The same board three times | Same digest and byte-identical violation list |
+| The compliant board | No `clearance` finding at all |
+| A `.kicad_sch` file, or a board whose parentheses do not balance | `400`, `bad_request`, before the checker starts |
+
+The checker runs its rules in parallel, so the report's order changes between identical runs; the
+findings are sorted by type, severity and description before they are returned and digested, which
+is why the digest is stable without any finding being dropped. Only the reported findings are
+covered — a finding's coordinates and item ids carry session-specific uuids.
+
+Measured 2026-12-06 on IfcOpenShell 0.9.0.post1:
+
+| Job | Result |
+| --- | --- |
+| The adapter's IFC4 wall (1,334 bytes), submitted as `ifc_file` | `status: completed`, 406 ms, 23 entities, `IfcWall` once, 1 product meshed, 12 triangles, volume 1.2000000000000002 m³, bounds 2.0 × 0.2 × 3.0 m, `fnv1a64-55a123b05155f03d` |
+| The same model again | Same digest and same counts |
+| `#1=NOTANENTITY('x');` | `422`, `solver_failed`, IfcOpenShell's own parser error |
+| A file that is not a STEP physical file | `400`, `bad_request`, before the library reads it |
+
+The file is passed to IfcOpenShell exactly as submitted, so the library's reader decides what is a
+model; the volume is the mesher's triangles, not a formula. A model with more than 200 products
+meshes the first 200 and says so in its warnings.
 
 The digest covers the submitted input and its data files. For ngspice that is every file the deck
 wrote except the log; for CalculiX it is `job.dat` and `job.frd`; for Gmsh it is the `.msh` it wrote;

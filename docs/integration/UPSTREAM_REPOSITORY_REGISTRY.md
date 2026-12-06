@@ -24,11 +24,11 @@
 | **calculix** | `https://github.com/Dhondtguido/CalculiX` | `v2.21` | C / Fortran | GPL-2.0 | Process-isolated worker (`ccx`) | **BENCHMARK ADAPTER** |
 | **openfoam** | `https://github.com/OpenFOAM/OpenFOAM-dev` | `v11` | C++ | GPL-3.0 | Case generator + runner subprocess | **BENCHMARK ADAPTER + job execution** (`openfoam_case`) |
 | **su2** | `https://github.com/su2code/SU2` | `v8.5.0` | C++ | LGPL-2.1 | Config generator + CLI worker | **BENCHMARK ADAPTER** |
-| **ifcopenshell**| `https://github.com/IfcOpenShell/IfcOpenShell`| `v0.7.0` | C++ / Python | LGPL-3.0 | CLI parser & serializer | **BENCHMARK ADAPTER** |
+| **ifcopenshell**| `https://github.com/IfcOpenShell/IfcOpenShell`| `v0.7.0` | C++ / Python | LGPL-3.0 | CLI parser & serializer | **BENCHMARK ADAPTER + job execution** (`ifc_file`) |
 | **energyplus** | `https://github.com/NREL/EnergyPlus` | `26.2.0` | C++ | BSD-3-Clause | IDF/epJSON generator + CLI runner | **BENCHMARK ADAPTER + job execution** (steady-state zone load; `energyplus_case`) |
 | **opensees** | `https://github.com/OpenSees/OpenSees` | `v3.6.0` | C++ / Tcl | BSD-like | Process-isolated CLI bridge | **BENCHMARK ADAPTER** |
 | **ngspice** | `https://github.com/ngspice/ngspice` | `ngspice-43` | C | BSD-3-Clause / LGPL | Shared library / CLI worker | **BENCHMARK ADAPTER** |
-| **kicad** | `https://gitlab.com/kicad/code/kicad` | `10.0.8` | C++ | GPL-3.0+ | File parser & `kicad-cli` runner | **BENCHMARK ADAPTER** (DRC clearance counts) |
+| **kicad** | `https://gitlab.com/kicad/code/kicad` | `10.0.8` | C++ | GPL-3.0+ | File parser & `kicad-cli` runner | **BENCHMARK ADAPTER + job execution** (`kicad_pcb`) |
 | **pandapower** | `https://github.com/e2nIEE/pandapower` | `v2.14.11` | Python | BSD-3-Clause | Python IPC worker bridge | **BENCHMARK ADAPTER** |
 | **opendss** | `https://github.com/tshort/OpenDSS` | `v9.6.1` | Pascal / C ABI | BSD-3-Clause | C ABI (`libdss_capi`) | **BENCHMARK ADAPTER** |
 | **cantera** | `https://github.com/Cantera/cantera` | `v3.0.0` | C++ | BSD-3-Clause | C++ / Python bridge | **BENCHMARK ADAPTER + job execution** (`cantera_mixture`) |

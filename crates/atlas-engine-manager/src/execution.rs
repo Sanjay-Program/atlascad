@@ -14,19 +14,19 @@
 //! running `ngspice`, `ccx`, `gmsh`, `SU2_CFD`, `energyplus` or `vspscript` on the same files by
 //! hand.
 //!
-//! Seven library engines have a general *data* entry point instead of a program: pandapower takes a
+//! Eight library engines have a general *data* entry point instead of a program: pandapower takes a
 //! JSON network, EPANET and SWMM take their own `.inp` model files, RDKit takes a SMILES string,
 //! OpenFOAM takes a whole case directory (a map of relative path to file text), MuJoCo takes an
-//! MJCF model and Cantera takes a mixture specification. Those jobs carry a network, a case, a
-//! model or a molecule, never code, and the engine's own parser decides whether the input
-//! describes one. It is behind the same defences as
+//! MJCF model, Cantera a mixture specification and IfcOpenShell an IFC file; KiCad is a binary whose
+//! input is the board file itself. Those jobs carry a network, a case, a model, a board or a
+//! molecule, never code, and the engine's own parser decides whether the input describes one. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
 use crate::{
-    calculix, cantera, energyplus, epanet, gmsh, mujoco, ngspice, openfoam, openvsp, pandapower,
-    rdkit, su2, swmm,
+    calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, kicad, mujoco, ngspice, openfoam,
+    openvsp, pandapower, rdkit, su2, swmm,
 };
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
@@ -59,6 +59,10 @@ pub const OPENFOAM_JOB_TYPE: &str = "openfoam_case";
 pub const MUJOCO_JOB_TYPE: &str = "mujoco_model";
 /// Job type that submits a mixture specification and equilibrates it with Cantera.
 pub const CANTERA_JOB_TYPE: &str = "cantera_mixture";
+/// Job type that submits a KiCad board and runs the design-rule check over it.
+pub const KICAD_JOB_TYPE: &str = "kicad_pcb";
+/// Job type that submits an IFC model and reads its entities, geometry and volume.
+pub const IFC_JOB_TYPE: &str = "ifc_file";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -185,6 +189,16 @@ const CANTERA_MIXTURE_PARAMETER: &[JobParameter] = &[JobParameter {
     label: "A mixture as JSON: mechanism, temperature_k, pressure_atm, composition, equilibrium",
     required: true,
 }];
+const KICAD_BOARD_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "board",
+    label: "A KiCad board (`.kicad_pcb`) to run the design-rule check over",
+    required: true,
+}];
+const IFC_MODEL_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "model",
+    label: "An IFC model (a STEP physical file, `.ifc`)",
+    required: true,
+}];
 
 /// The job an engine's adapter accepts, `None` when it has no job adapter.
 #[must_use]
@@ -242,6 +256,14 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: CANTERA_JOB_TYPE,
             parameters: CANTERA_MIXTURE_PARAMETER,
         }),
+        "kicad" => Some(JobContract {
+            job_type: KICAD_JOB_TYPE,
+            parameters: KICAD_BOARD_PARAMETER,
+        }),
+        "ifcopenshell" => Some(JobContract {
+            job_type: IFC_JOB_TYPE,
+            parameters: IFC_MODEL_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -263,6 +285,8 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "openfoam" => &[OPENFOAM_JOB_TYPE],
         "mujoco" => &[MUJOCO_JOB_TYPE],
         "cantera" => &[CANTERA_JOB_TYPE],
+        "kicad" => &[KICAD_JOB_TYPE],
+        "ifcopenshell" => &[IFC_JOB_TYPE],
         _ => &[],
     }
 }
@@ -287,6 +311,8 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "openfoam" => execute_openfoam(req),
         "mujoco" => execute_mujoco(req),
         "cantera" => execute_cantera(req),
+        "kicad" => execute_kicad(req),
+        "ifcopenshell" => execute_ifcopenshell(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -1407,6 +1433,125 @@ fn execute_cantera(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionE
     })
 }
 
+/// Largest submitted board accepted; a real board carries every footprint and zone.
+pub const MAX_BOARD_BYTES: usize = 4 * 1024 * 1024;
+/// Largest submitted IFC file accepted; a building model is far larger than a deck.
+pub const MAX_IFC_BYTES: usize = 8 * 1024 * 1024;
+
+fn execute_kicad(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "kicad", KICAD_JOB_TYPE)?;
+    let board = submitted_text(req, "board", "the KiCad board to check")?;
+    if !kicad::is_board(board) {
+        return Err(ExecutionError::Invalid(
+            "parameters.board is not a KiCad board: it must open with `(kicad_pcb` and close with `)`"
+                .to_string(),
+        ));
+    }
+    if board.len() > MAX_BOARD_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.board is {} bytes; the limit is {MAX_BOARD_BYTES}",
+            board.len()
+        )));
+    }
+
+    require_installed(
+        "kicad",
+        kicad::available().map(|(executable, _)| executable),
+        "put kicad-cli on PATH, set ATLAS_KICAD, or install the org.kicad.KiCad Flatpak",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = kicad::run_drc(board, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    let mut warnings = Vec::new();
+    if run.unconnected_items > 0 {
+        warnings.push(format!(
+            "{} unconnected item(s) reported: the board is not fully routed",
+            run.unconnected_items
+        ));
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": KICAD_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "board_bytes": run.board_bytes,
+            "exit_code": run.exit_code,
+            "violations": run.violations,
+            "by_type": run.by_type,
+            "unconnected_items": run.unconnected_items,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+fn execute_ifcopenshell(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "ifcopenshell", IFC_JOB_TYPE)?;
+    let model = submitted_text(req, "model", "the IFC model to read")?;
+    if !ifcopenshell::is_ifc(model) {
+        return Err(ExecutionError::Invalid(
+            "parameters.model is not an IFC file: it must open with `ISO-10303-21;` and close with \
+             `END-ISO-10303-21;`"
+                .to_string(),
+        ));
+    }
+    if model.len() > MAX_IFC_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.model is {} bytes; the limit is {MAX_IFC_BYTES}",
+            model.len()
+        )));
+    }
+
+    require_installed(
+        "ifcopenshell",
+        ifcopenshell::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with ifcopenshell installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = ifcopenshell::run_model(model, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    let mut warnings = Vec::new();
+    if run.triangles == 0 {
+        warnings
+            .push("the model has no geometry: it holds entities but no meshed product".to_string());
+    }
+    if run.products >= ifcopenshell::MAX_MESHED_PRODUCTS {
+        warnings.push(format!(
+            "the mesher stopped at {} products, so the volume and bounds cover those only",
+            run.products
+        ));
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": IFC_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "model_bytes": model.len(),
+            "schema": run.schema,
+            "entity_count": run.entity_count,
+            "by_type": run.by_type,
+            "products": run.products,
+            "triangles": run.triangles,
+            "volume_m3": run.volume_m3,
+            "bounds_m": run.bounds_m,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 /// Warnings a library engine's own stdout raised: truncated, or silent when nothing came back.
 fn log_warnings(log: &str) -> Vec<String> {
     if log.len() > MAX_LOG_BYTES {
@@ -1587,6 +1732,8 @@ mod tests {
             "openfoam",
             "mujoco",
             "cantera",
+            "kicad",
+            "ifcopenshell",
         ] {
             let contract = contract(engine_id)
                 .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
@@ -2462,6 +2609,81 @@ mod tests {
             .unwrap_or_default();
         assert!(species.contains(&"CO2"), "products: {species:?}");
         assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_board_or_ifc_file_that_is_not_one_is_refused_before_a_solver_runs() -> Result<(), String> {
+        match execute(&request(
+            "kicad",
+            Some(KICAD_JOB_TYPE),
+            json!({ "board": "(kicad_sch (version 20241229))" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("kicad_pcb"), "{message}");
+            }
+            other => return Err(format!("expected a non-board refusal, got {other:?}")),
+        }
+        match execute(&request(
+            "kicad",
+            Some(KICAD_JOB_TYPE),
+            json!({ "board": "(kicad_pcb (version 20241229)" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("kicad_pcb"), "{message}");
+            }
+            other => return Err(format!("expected a truncated board refusal, got {other:?}")),
+        }
+        match execute(&request(
+            "ifcopenshell",
+            Some(IFC_JOB_TYPE),
+            json!({ "model": "<?xml version=\"1.0\"?><ifc/>" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("ISO-10303-21"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a non-IFC refusal, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_submitted_board_and_ifc_model_are_read() -> Result<(), String> {
+        if kicad::available().is_none() {
+            eprintln!("SKIP: KiCad is not installed in this environment");
+        } else {
+            let result = execute(&request(
+                "kicad",
+                Some(KICAD_JOB_TYPE),
+                json!({ "board": kicad::example_board() }),
+            ))
+            .map_err(|error| error.to_string())?;
+            assert_eq!(result.output["job_type"], KICAD_JOB_TYPE);
+            assert_eq!(
+                result.output["by_type"]["clearance"].as_u64(),
+                Some(3),
+                "{}",
+                result.output
+            );
+            assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        }
+
+        if ifcopenshell::available().is_none() {
+            eprintln!("SKIP: ifcopenshell is not importable in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "ifcopenshell",
+            Some(IFC_JOB_TYPE),
+            json!({ "model": ifcopenshell::example_model() }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(result.output["job_type"], IFC_JOB_TYPE);
+        assert_eq!(result.output["schema"], "IFC4");
+        assert_eq!(result.output["by_type"]["IfcWall"].as_u64(), Some(1));
+        assert_eq!(result.output["triangles"].as_u64(), Some(12));
+        let volume = result.output["volume_m3"].as_f64().ok_or("volume")?;
+        assert!((volume - 1.2).abs() < 1e-9, "{volume}");
         Ok(())
     }
 

@@ -15,6 +15,7 @@
 
 use crate::process::{output_with_timeout, provenance};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -62,6 +63,192 @@ pub struct KicadBenchmark {
     pub elapsed_ms: u64,
     /// FNV-1a over both board files and the reported counts.
     pub provenance_hash: String,
+}
+
+/// Verified result of one submitted board's design-rule check.
+#[derive(Debug, Clone, Serialize)]
+pub struct KicadJob {
+    pub solver_version: String,
+    pub executable: String,
+    pub board_bytes: usize,
+    pub exit_code: Option<i32>,
+    /// Every violation the report lists, in the order `kicad-cli` wrote them.
+    pub violations: Vec<KicadViolation>,
+    /// How many violations of each type the report contains.
+    pub by_type: BTreeMap<String, usize>,
+    pub unconnected_items: usize,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted board and the reported violations.
+    pub provenance_hash: String,
+}
+
+/// One finding of a submitted board's DRC report.
+#[derive(Debug, Clone, Serialize)]
+pub struct KicadViolation {
+    pub kind: String,
+    pub severity: String,
+    pub description: String,
+}
+
+/// Whether `text` is a KiCad board file rather than some other text.
+#[must_use]
+pub fn is_board(text: &str) -> bool {
+    let text = text.trim_start();
+    if !text.starts_with("(kicad_pcb") || !text.trim_end().ends_with(')') {
+        return false;
+    }
+    // A truncated file is refused here rather than handed to the checker to fail on.
+    let mut depth = 0_i32;
+    let mut quoted = false;
+    for character in text.chars() {
+        match character {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+/// The board the benchmark reports three clearance violations for.
+#[must_use]
+pub fn example_board() -> String {
+    boards()
+        .into_iter()
+        .find(|board| board.name == "violating")
+        .map(|board| board.text())
+        .unwrap_or_default()
+}
+
+/// Run the design-rule check over a submitted board and report every finding.
+///
+/// A board is the data KiCad's own tools read, so a job is a `.kicad_pcb` file and nothing else:
+/// the report comes from `kicad-cli pcb drc`, and a board the tool cannot load is a solver failure,
+/// not an empty result.
+pub fn run_drc(text: &str, timeout: Duration) -> Result<KicadJob, String> {
+    if !is_board(text) {
+        return Err(
+            "the board is not a KiCad board file: it must open with `(kicad_pcb` and close with `)`"
+                .to_string(),
+        );
+    }
+    let invocation = invocation().ok_or(
+        "KiCad is not installed: put kicad-cli on PATH, set ATLAS_KICAD, or install the org.kicad.KiCad Flatpak",
+    )?;
+    let version = probe(&invocation)?;
+    let started = Instant::now();
+    let workspace = case_directory(&started);
+    fs::create_dir_all(&workspace)
+        .map_err(|error| format!("cannot create the case directory: {error}"))?;
+    let board_path = workspace.join("board.kicad_pcb");
+    let report_path = workspace.join("board-drc.json");
+    fs::write(&board_path, text).map_err(|error| format!("cannot write the board: {error}"))?;
+
+    let mut command = Command::new(&invocation.program);
+    command
+        .args(&invocation.prefix)
+        .args(["pcb", "drc", "--format", "json", "--output"])
+        .arg(&report_path)
+        .arg(&board_path)
+        .current_dir(&workspace);
+    let outcome = output_with_timeout(command, timeout)?;
+    let report = fs::read_to_string(&report_path).map_err(|error| {
+        let _ = fs::remove_dir_all(&workspace);
+        format!(
+            "kicad-cli wrote no report: {error}; stderr: {}",
+            String::from_utf8_lossy(&outcome.stderr).trim()
+        )
+    })?;
+    let mut violations = parse_violations(&report)?;
+    // The checker runs its rules in parallel, so two identical runs list the same findings in
+    // different orders. Sorting by what the finding says makes both the response and the digest
+    // stable without hiding a finding.
+    violations.sort_by(|left, right| {
+        (&left.kind, &left.severity, &left.description).cmp(&(
+            &right.kind,
+            &right.severity,
+            &right.description,
+        ))
+    });
+    let _ = fs::remove_dir_all(&workspace);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let mut by_type = BTreeMap::new();
+    for violation in &violations {
+        *by_type.entry(violation.kind.clone()).or_insert(0) += 1;
+    }
+    let unconnected_items = by_type.get("unconnected_items").copied().unwrap_or(0);
+    let lines: Vec<String> = violations
+        .iter()
+        .map(|violation| {
+            format!(
+                "{}|{}|{}",
+                violation.kind, violation.severity, violation.description
+            )
+        })
+        .collect();
+    let mut digests: Vec<&[u8]> = vec![text.as_bytes()];
+    digests.extend(lines.iter().map(String::as_bytes));
+
+    Ok(KicadJob {
+        solver_version: version,
+        executable: invocation.description,
+        board_bytes: text.len(),
+        exit_code: outcome.status.code(),
+        violations,
+        by_type,
+        unconnected_items,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&digests),
+    })
+}
+
+/// The working directory for a job: the Flatpak build cannot see the host's `/tmp`, so the case
+/// lives under the user's cache directory.
+fn case_directory(started: &Instant) -> PathBuf {
+    let base = env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(env::temp_dir);
+    base.join(format!(
+        "atlas-kicad-job-{}-{}",
+        std::process::id(),
+        started.elapsed().as_nanos()
+    ))
+}
+
+/// The violations in a `kicad-cli` JSON report.
+fn parse_violations(report: &str) -> Result<Vec<KicadViolation>, String> {
+    let value: serde_json::Value = serde_json::from_str(report)
+        .map_err(|error| format!("cannot parse the DRC report: {error}"))?;
+    let violations = value
+        .get("violations")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("the DRC report has no violations array")?;
+    violations
+        .iter()
+        .map(|violation| {
+            let field = |name: &str| {
+                violation
+                    .get(name)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            };
+            Ok(KicadViolation {
+                kind: field("type"),
+                severity: field("severity"),
+                description: field("description"),
+            })
+        })
+        .collect()
 }
 
 /// How to start `kicad-cli`: a direct binary, or the Flatpak app run through `flatpak`.
@@ -405,6 +592,54 @@ mod tests {
             "unconnected_items":[{"type":"unconnected_items"}]}"#;
         assert_eq!(count_clearance_violations(report)?, 2);
         assert!(count_clearance_violations("{\"violations\":5}").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_board_file_is_a_board() {
+        assert!(is_board(&example_board()));
+        assert!(is_board("  (kicad_pcb (version 20241229)\n)\n"));
+        assert!(!is_board(""));
+        assert!(!is_board("(kicad_sch (version 20241229))"));
+        assert!(!is_board("(kicad_pcb (version 20241229)"));
+    }
+
+    /// A submitted board is checked as written: the three sub-rule gaps are reported, the
+    /// compliant board reports none, and both counts come from the board text alone.
+    #[test]
+    fn a_submitted_board_reports_its_own_violations() -> Result<(), Box<dyn std::error::Error>> {
+        if available().is_none() {
+            eprintln!("SKIP: KiCad is not installed in this environment");
+            return Ok(());
+        }
+        let violating =
+            run_drc(&example_board(), Duration::from_secs(180)).map_err(std::io::Error::other)?;
+        assert_eq!(
+            violating.by_type.get("clearance").copied(),
+            Some(3),
+            "the submitted board's three sub-rule gaps must be reported: {:?}",
+            violating.violations
+        );
+        assert!(
+            violating
+                .violations
+                .iter()
+                .all(|violation| !violation.kind.is_empty())
+        );
+        assert!(violating.provenance_hash.starts_with("fnv1a64-"));
+
+        let compliant = boards()
+            .into_iter()
+            .find(|board| board.name == "compliant")
+            .map(|board| board.text())
+            .ok_or("the compliant board")?;
+        let clean = run_drc(&compliant, Duration::from_secs(180)).map_err(std::io::Error::other)?;
+        assert_eq!(
+            clean.by_type.get("clearance").copied().unwrap_or(0),
+            0,
+            "the compliant board must report no clearance violation: {:?}",
+            clean.violations
+        );
         Ok(())
     }
 }
