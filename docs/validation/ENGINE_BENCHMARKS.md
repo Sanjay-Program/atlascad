@@ -182,9 +182,38 @@ SU2 writes its CSV output deterministically — the same case produced byte-iden
 `history.csv`, `restart.csv` and `surface.csv` on two runs — so the digest covers the configuration,
 the mesh and `history.csv`. Its log prints a wall-clock time per iteration and is excluded.
 
+Measured 2026-12-05 on EnergyPlus 26.2.0:
+
+| Job | Result |
+| --- | --- |
+| The adapter's own design-day case (`design_day_case()`, 12,235 bytes), submitted as `energyplus_case` with no weather file | `status: completed`, exit 0, 301 ms, 24 report rows, `eplusout.csv` 1,282 B / `.end` 97 B / `.err` 1,563 B / `.shd` 1,377 B, 4 solver warnings, 0 severe, `fnv1a64-c21796d4a69113e6` |
+| The same case again | Same digest; `eplusout.csv` is byte-identical |
+| An `epJSON` object EnergyPlus does not know (`Bogus:Object`) | `422`, `solver_failed`, `EnergyPlus did not finish the case: ** Severe  ** <root> - Missing required property 'Building'.` |
+| `epjson` absent, empty, over 256 KiB, or not a JSON object | `400`, `bad_request`, before the simulator starts |
+| `epw` given and not starting with a `LOCATION` header | `400`, `bad_request`: the weather file is checked before it is written |
+
+EnergyPlus writes `eplusout.csv` deterministically for the same case, so the digest covers the
+submitted case, an optional weather file and that CSV. Its `.end` and `.err` files record the
+elapsed time and wall-clock timestamps and are listed as artifacts but excluded.
+
+Measured 2026-12-05 on OpenVSP 3.57.1:
+
+| Job | Result |
+| --- | --- |
+| A 351-byte AngelScript building a 2 m ellipsoid, computing its component geometry and writing `comp.csv`, submitted as `openvsp_script` | `status: completed`, exit 0, 50 ms, one artifact (`comp.csv`, 836 B), no warnings, `fnv1a64-fecd1798d6961e0c` |
+| The same script again | Same digest and same artifact size |
+| `void main() { NoSuchFunction(); }` | `422`, `solver_failed`, exit code 1, `ReadExecute (1, 15) : ERR  : No matching symbol 'NoSuchFunction'` |
+| `script` absent, empty, over 256 KiB, or defining no `void main` | `400`, `bad_request`, before the interpreter starts |
+
+The script's *bytes* are not in the digest: OpenVSP stamps a geometry id that changes on every run
+into `comp.csv`, so three runs of the same script wrote the same 836 bytes with three different
+md5 sums. The digest covers the submitted script and the sizes of the files it wrote, and the
+adapter's test asserts that size list is stable across runs.
+
 The digest covers the submitted input and its data files. For ngspice that is every file the deck
 wrote except the log; for CalculiX it is `job.dat` and `job.frd`; for Gmsh it is the `.msh` it wrote;
-for SU2 it is the configuration, the mesh and `history.csv`.
+for SU2 it is the configuration, the mesh and `history.csv`; for EnergyPlus it is the case, the
+weather file and `eplusout.csv`; for OpenVSP it is the script and the sizes of the files it wrote.
 The records that change on every otherwise identical run are excluded — ngspice's log carries
 wall-clock timestamps and free-memory figures, CalculiX's `.frd` header carries the date, time, host
 and directory, Gmsh's log carries start/stop times and stage durations, and SU2's log carries

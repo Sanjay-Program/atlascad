@@ -8521,7 +8521,7 @@ ${gcodeSample}`;
   async function runDisciplineEngine(engineId, jobType = "solve", parameters = {}) {
     const contract = cachedJobContracts.get(engineId);
     if (contract) {
-      const missing = contract.parameters.filter(p => typeof parameters[p.name] !== "string");
+      const missing = contract.parameters.filter(p => p.required && typeof parameters[p.name] !== "string");
       if (jobType !== contract.job_type || missing.length > 0) {
         // The adapter runs exactly one job type from program text. Collect that text instead of
         // submitting a job type the server would refuse.
@@ -8599,6 +8599,15 @@ ${gcodeSample}`;
         "NELEM= 4\n5 0 5 1 0\n5 5 2 1 1\n5 2 3 4 2\n5 0 4 3 3\nNMARK= 4\n" +
         "MARKER_TAG= inlet\nMARKER_ELEM= 1\n3 0 3\nMARKER_TAG= outlet\nMARKER_ELEM= 1\n3 1 2\n" +
         "MARKER_TAG= wall\nMARKER_ELEM= 2\n3 0 1\n3 2 3\nMARKER_TAG= far\nMARKER_ELEM= 1\n3 4 2\n"
+    },
+    openvsp_script: {
+      script: "void main()\n{\n    string eid = AddGeom( \"ELLIPSOID\", \"\" );\n" +
+        "    SetParmVal( eid, \"X_Len\", \"BBox\", 2.0 );\n" +
+        "    SetParmVal( eid, \"Y_Len\", \"BBox\", 2.0 );\n" +
+        "    SetParmVal( eid, \"Z_Len\", \"BBox\", 2.0 );\n" +
+        "    Update();\n    ComputeCompGeom( SET_ALL, false, 0 );\n" +
+        "    string comp = FindLatestResultsID( \"Comp_Geom\" );\n" +
+        "    WriteResultsCSVFile( comp, \"comp.csv\" );\n}\n"
     }
   };
 
@@ -8623,7 +8632,9 @@ ${gcodeSample}`;
     if (title) title.textContent = `Submit ${contract.job_type} to ${engineId}`;
     const hint = byId("engineJobComposerHint");
     if (hint) {
-      const names = contract.parameters.map(p => p.name).join(" and ");
+      const names = contract.parameters
+        .map(p => (p.required ? p.name : `${p.name} (optional)`))
+        .join(" and ");
       hint.textContent = `Job type '${contract.job_type}' runs the text in ${names}. The example is the input the adapter is tested with; replace it with your own.`;
     }
     const fields = byId("engineJobComposerFields");
@@ -8635,7 +8646,7 @@ ${gcodeSample}`;
         const label = document.createElement("label");
         const fieldId = `engineJobField_${parameter.name}`;
         label.setAttribute("for", fieldId);
-        label.textContent = `${parameter.name} — ${parameter.label}`;
+        label.textContent = `${parameter.name}${parameter.required ? "" : " (optional)"} — ${parameter.label}`;
         const textarea = document.createElement("textarea");
         textarea.id = fieldId;
         textarea.dataset.parameter = parameter.name;

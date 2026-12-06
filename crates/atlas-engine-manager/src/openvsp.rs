@@ -1,4 +1,8 @@
-//! Real OpenVSP benchmark adapter, running `vspscript`.
+//! Real OpenVSP adapter, running `vspscript` for both the benchmark and submitted jobs.
+//!
+//! Two entry points share the same interpreter and library path: `run_sphere_benchmark` runs the
+//! sphere case below and checks it against closed forms, while `run_script` runs a caller's whole
+//! AngelScript and reports the files it wrote.
 //!
 //! OpenVSP is a parametric aircraft geometry tool. This adapter writes an AngelScript file, runs it
 //! with OpenVSP's own batch interpreter `vspscript`, and compares the computed-component geometry
@@ -267,6 +271,155 @@ pub fn run_sphere_benchmark(timeout: Duration) -> Result<OpenVspBenchmark, Strin
     Ok(benchmark)
 }
 
+/// A file the interpreter wrote, named as it appears in the job's work directory.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptFile {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// Verified result of one real `vspscript` run of a submitted script.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScriptRun {
+    pub solver_version: String,
+    pub executable: String,
+    pub exit_code: Option<i32>,
+    pub log: String,
+    pub artifacts: Vec<ScriptFile>,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted script and the sizes of the files it wrote.
+    pub provenance_hash: String,
+}
+
+/// Run a caller-supplied AngelScript through `vspscript` and return what it wrote.
+///
+/// The script is written verbatim as `job.vspscript` and run as `vspscript -script job.vspscript`,
+/// exactly as it would be by hand, so anything OpenVSP's API exposes is reachable. The interpreter
+/// returns a non-zero exit code when the script does not compile or throws, and that is reported as
+/// an error carrying OpenVSP's own `ERR` line rather than as a run with no results.
+///
+/// The digest covers the script and the *sizes* of the files it wrote, not their bytes: OpenVSP
+/// stamps a geometry id that changes on every run into the CSV results, so two identical runs write
+/// the same number of bytes with different content. The size list is still run-stable and the
+/// adapter's test asserts it, so a change that made it unstable would fail the test rather than
+/// quietly weaken the digest.
+pub fn run_script(script: &str, timeout: Duration) -> Result<ScriptRun, String> {
+    let (executable, version) = available()
+        .ok_or("OpenVSP is not installed: put vspscript on PATH or set ATLAS_OPENVSP")?;
+    let started = Instant::now();
+    let workspace = env::temp_dir().join(format!(
+        "atlas-openvsp-job-{}-{}",
+        std::process::id(),
+        started.elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&workspace)
+        .map_err(|error| format!("cannot create the case directory: {error}"))?;
+    fs::write(workspace.join("job.vspscript"), script)
+        .map_err(|error| format!("cannot write the script: {error}"))?;
+
+    // The interpreter prints its compile and error trace, which goes to a file for the same reason
+    // every other adapter's log does: a pipe could fill and stall the run.
+    let log_path = workspace.join("vspscript.log");
+    let log =
+        fs::File::create(&log_path).map_err(|error| format!("cannot create the log: {error}"))?;
+    let errors = log
+        .try_clone()
+        .map_err(|error| format!("cannot duplicate the log handle: {error}"))?;
+    let mut command = Command::new(&executable);
+    command
+        .arg("-script")
+        .arg("job.vspscript")
+        .current_dir(&workspace)
+        .stdout(log)
+        .stderr(errors);
+    apply_library_path(&mut command);
+    let exit_code = match run_interpreter(command, timeout) {
+        Ok(exit_code) => exit_code,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&workspace);
+            return Err(error);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let solver_log = fs::read_to_string(&log_path).unwrap_or_default();
+
+    if exit_code != Some(0) {
+        let detail = solver_log
+            .lines()
+            .find(|line| line.contains(" : ERR  :") || line.contains("Error ExecuteScript"))
+            .map(str::trim)
+            .map(str::to_string)
+            .or_else(|| {
+                solver_log
+                    .lines()
+                    .last()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "vspscript printed no error".to_string());
+        let _ = fs::remove_dir_all(&workspace);
+        return Err(format!(
+            "vspscript did not finish the script (exit {}): {detail}",
+            exit_code.map_or("signal".to_string(), |code| code.to_string())
+        ));
+    }
+
+    let mut artifacts: Vec<ScriptFile> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&workspace) {
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.path().is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "job.vspscript" || name == "vspscript.log" {
+                continue;
+            }
+            artifacts.push(ScriptFile {
+                name,
+                bytes: entry.metadata().map_or(0, |metadata| metadata.len()),
+            });
+        }
+    }
+    artifacts.sort_by(|left, right| left.name.cmp(&right.name));
+    let _ = fs::remove_dir_all(&workspace);
+
+    let sizes = artifacts
+        .iter()
+        .map(|artifact| format!("{}={}", artifact.name, artifact.bytes))
+        .collect::<Vec<_>>()
+        .join(";");
+    Ok(ScriptRun {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        exit_code,
+        log: solver_log,
+        artifacts,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&[script.as_bytes(), sizes.as_bytes()]),
+    })
+}
+
+/// Run the prepared `vspscript` command in its own directory, returning the exit code.
+fn run_interpreter(mut command: Command, timeout: Duration) -> Result<Option<i32>, String> {
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start vspscript: {error}"))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code()),
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("vspscript exceeded {} s", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => return Err(format!("cannot wait for vspscript: {error}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +442,50 @@ mod tests {
         assert!(script.contains("ComputeCompGeom"));
         assert!(script.contains("WriteResultsCSVFile"));
         assert!(script.contains("/tmp/comp.csv"));
+    }
+
+    /// A submitted script is run as written. OpenVSP stamps a per-run geometry id into its results,
+    /// so the digest covers the script and the file sizes; those must be identical across runs for
+    /// the claim to hold.
+    #[test]
+    fn a_submitted_script_runs_and_hashes_the_same_twice() -> Result<(), String> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: vspscript is not installed in this environment");
+            return Ok(());
+        }
+        let script = script_text("comp.csv");
+        let first = run_script(&script, Duration::from_secs(180))?;
+        assert_eq!(first.exit_code, Some(0), "log: {}", first.log);
+        assert_eq!(first.artifacts.len(), 1, "artifacts: {:?}", first.artifacts);
+        assert_eq!(first.artifacts[0].name, "comp.csv");
+        assert!(first.artifacts[0].bytes > 0);
+        let second = run_script(&script, Duration::from_secs(180))?;
+        assert_eq!(second.provenance_hash, first.provenance_hash);
+        assert_eq!(second.artifacts[0].bytes, first.artifacts[0].bytes);
+        Ok(())
+    }
+
+    /// A script the interpreter cannot compile is an error carrying its own `ERR` line.
+    #[test]
+    fn a_script_the_interpreter_rejects_returns_its_own_error() -> Result<(), String> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: vspscript is not installed in this environment");
+            return Ok(());
+        }
+        match run_script(
+            "void main() { NoSuchFunction(); }",
+            Duration::from_secs(180),
+        ) {
+            Err(message) => {
+                assert!(message.contains("did not finish the script"), "{message}");
+                assert!(message.contains("NoSuchFunction"), "{message}");
+                Ok(())
+            }
+            Ok(run) => Err(format!(
+                "expected a rejected script, got exit code {:?}",
+                run.exit_code
+            )),
+        }
     }
 
     /// Results are read by name from the flat CSV, so a reordered file still yields the right values.

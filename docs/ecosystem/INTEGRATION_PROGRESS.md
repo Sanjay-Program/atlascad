@@ -10,7 +10,7 @@ they have been replaced with the measured state below.
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
 | **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
-those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), and `su2` a submitted configuration plus the mesh it names (`su2_config`). Every other job type refuses with `501` and names what is supported. |
+those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), `su2` a submitted configuration plus the mesh it names (`su2_config`), `energyplus` a submitted `epJSON` case with an optional weather file (`energyplus_case`), and `openvsp` a submitted AngelScript (`openvsp_script`). Every other job type refuses with `501` and names what is supported. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
 ## Registry (24 engines)
@@ -27,14 +27,14 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 | `su2` | Aerodynamics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::su2`, `execution`, through `SU2_CFD`) | `su2_config` solves the submitted configuration and mesh | Real SU2 8.5.0 Mach 2 Euler flow over a 10° compression ramp, 21,600 triangles: ramp pressure ratio 1.704702 against the oblique-shock relation's 1.706579 (0.110 %). A submitted config plus ASCII mesh solves a 4-triangle square in 1.7 s and reports the 10 iterations SU2 wrote to `history.csv`; a configuration SU2 refuses returns `422` with its own error text |
 | `ifcopenshell` | BIM | **BENCHMARK ADAPTER** (`atlas-engine-manager::ifcopenshell`) | Refuses (`501`) | Real IfcOpenShell 0.9.0.post1: IFC4 wall 2 × 3 × 0.2 m re-meshed to 1.2000000000000002 m³ against the analytic 1.2 m³ |
 | `opensees` | Civil / seismic | **BENCHMARK ADAPTER** (`atlas-engine-manager::opensees`) | Refuses (`501`) | Real OpenSeesPy 3.8.0.0 cantilever, tip 1.9047619047612312 mm vs `P L³/(3 E I)` 1.9047619047619047 mm |
-| `energyplus` | Building energy | **BENCHMARK ADAPTER** (`atlas-engine-manager::energyplus`, through `energyplus`) | Refuses (`501`) | Real EnergyPlus 26.2.0 constant-temperature design day over a 110 m² box with fixed film coefficients: 1,381.068 W cooling against the closed-form `G + ΣA·U·ΔT` 1,381.068 W (2.6 × 10⁻¹³ %) |
+| `energyplus` | Building energy | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::energyplus`, through `energyplus`) | `energyplus_case` simulates the submitted case | Real EnergyPlus 26.2.0 constant-temperature design day over a 110 m² box with fixed film coefficients: 1,381.068 W cooling against the closed-form `G + ΣA·U·ΔT` 1,381.068 W (2.6 × 10⁻¹³ %). A submitted design-day case runs in ~1 s and reports its own exit code, warning and severe counts, the 24 report rows it wrote and a digest that is stable across runs; a case the simulator rejects returns `422` with its own error line |
 | `kicad` | PCB | **BENCHMARK ADAPTER** (`atlas-engine-manager::kicad`, through `kicad-cli pcb drc`) | Refuses (`501`) | Real KiCad 10.0.8 DRC on two constructed boards: three sub-rule gaps report exactly three clearance violations and the compliant board none (0.0 % count error) |
 | `pandapower` | Power systems | **BENCHMARK ADAPTER** (`atlas-engine-manager::pandapower`) | Refuses (`501`) | Real pandapower 3.2.1 two-bus power flow, 2.5e-14 % from the exact voltage root, 5 iterations |
 | `opendss` | Distribution | **BENCHMARK ADAPTER** (`atlas-engine-manager::opendss`, through OpenDSSDirect) | Refuses (`501`) | Real OpenDSSDirect 0.9.4 three-phase feeder: load bus 0.999356359442962 pu vs the quadratic root 0.9993562956388551 pu (6.4e-6 %), losses 0.6439117296954501 kW vs `3 I² R` 0.643911805562509 kW |
 | `cantera` | Chemical kinetics | **BENCHMARK ADAPTER** (`atlas-engine-manager::cantera`) | Refuses (`501`) | Real Cantera 3.2.0 thermochemistry: methane LHV 802.557 kJ/mol vs the standard 802.3 (0.032 %), flame temperature 2,224.6 K |
 | `dwsim` | Process flowsheet | **BENCHMARK ADAPTER** (`atlas-engine-manager::dwsim`, through `Automation3` on the .NET runtime) | Refuses (`501`) | Real DWSIM 9.0.5 flowsheet built through `Automation3` on .NET 8.0.34: pure water at 120 °C and 1 atm solves to 2716.4707 kJ/kg against the IAPWS-IF97 table 2716.6 kJ/kg (0.0048 %), and the 20 °C liquid state to 84.013 against 83.9 kJ/kg (0.13 %) |
 | `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER** (`atlas-engine-manager::rdkit`) | Refuses (`501`) | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses |
-| `openvsp` | Aerospace design | **BENCHMARK ADAPTER** (`atlas-engine-manager::openvsp`, through `vspscript`) | Refuses (`501`) | Real OpenVSP 3.57.1 sphere of radius 1 m as a three-equal-length ellipsoid, tessellated 128 × 128: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %) |
+| `openvsp` | Aerospace design | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::openvsp`, through `vspscript`) | `openvsp_script` runs the submitted AngelScript | Real OpenVSP 3.57.1 sphere of radius 1 m as a three-equal-length ellipsoid, tessellated 128 × 128: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %). A submitted script that builds the ellipsoid and writes `comp.csv` runs in 50 ms and returns the interpreter's exit code and the file it wrote; a script that does not compile returns `422` with OpenVSP's own `ERR` line |
 | `jsbsim` | Flight dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::jsbsim`, through the Python bindings) | Refuses (`501`) | Real JSBSim 1.3.3 standard atmosphere at seven altitudes against the 1976 ISA closed form: 0.47 % worst (pressure and density), 0.057 % temperature; no trim result is claimed because its trim solver rejects the bundled models |
 | `mujoco` | Robotics dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::mujoco`) | Refuses (`501`) | Real MuJoCo 4.0.1 free fall: 5.094950949999747 m vs `z₀ − ½ g t²` 5.095 m (9.6e-4 %) |
 | `epanet` | Water hydraulics | **BENCHMARK ADAPTER** (`atlas-engine-manager::epanet`, through WNTR) | Refuses (`501`) | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %) |
@@ -51,10 +51,11 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
   separate Python interpreter, eight are solver binaries, and one drives a .NET assembly through
   `Automation3`.
 - No registry entry is left without an execution adapter. `/api/engines/run` executes a job for
-  `ngspice` (a submitted `spice_netlist` deck), `calculix` (a submitted `calculix_input_deck`) and
-  `gmsh` (a submitted `gmsh_geo_mesh` script) and `su2` (a submitted `su2_config` plus its mesh);
-  for the other engines it refuses with `501` and names the job types that engine supports, rather
-  than returning a benchmark dressed as a job.
+  `ngspice` (a submitted `spice_netlist` deck), `calculix` (a submitted `calculix_input_deck`),
+  `gmsh` (a submitted `gmsh_geo_mesh` script), `su2` (a submitted `su2_config` plus its mesh),
+  `energyplus` (a submitted `energyplus_case` with an optional weather file) and `openvsp` (a
+  submitted `openvsp_script`); for the other engines it refuses with `501` and names the job types
+  that engine supports, rather than returning a benchmark dressed as a job.
 
 ## Job execution contract
 
@@ -75,7 +76,7 @@ build a valid submission without guessing, and the studio's engine manager uses 
 | The solver is installed but failed to start, exceeded its timeout, or could not be read | `422` | `status: failed`, `error.kind: solver_failed`, the process error |
 | No installed solver | `501` | `unavailable`, message names the missing binary and says `no solver was run` |
 
-Four engines answer today, each through its own batch entry point:
+Six engines answer today, each through its own batch entry point:
 
 | Engine | `job_type` | Parameter | What runs |
 | --- | --- | --- | --- |
@@ -83,9 +84,11 @@ Four engines answer today, each through its own batch entry point:
 | `calculix` | `calculix_input_deck` | `parameters.input_deck` | `ccx job` on the submitted `job.inp` |
 | `gmsh` | `gmsh_geo_mesh` | `parameters.geo` | `gmsh -nt 1 -3 -format msh2 -o job.msh job.geo` on the submitted script |
 | `su2` | `su2_config` | `parameters.config` + `parameters.mesh` | `SU2_CFD job.cfg` on the submitted config, with the mesh written under the name its `MESH_FILENAME` entry gives |
+| `energyplus` | `energyplus_case` | `parameters.epjson` (+ optional `parameters.epw`) | `energyplus -d out job.epJSON`, with `-w job.epw` when a weather file is submitted |
+| `openvsp` | `openvsp_script` | `parameters.script` | `vspscript -script job.vspscript` on the submitted AngelScript |
 
-Each deck is capped at 256 KiB, written to a private work directory, and run with a timeout clamped
-to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
+Each deck and case is capped at 256 KiB, an SU2 mesh at 4 MiB and a weather file at 4 MiB; each is
+written to a private work directory, and run with a timeout clamped to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
 the deck produced. A deck is program text for the solver, exactly as it would be if run by hand; the
 endpoint sits behind the same defences as the rest of the studio API (same-origin check, and a token
 when the studio is not on loopback). A CalculiX deck must open with a `*` keyword card and a Gmsh
@@ -95,11 +98,14 @@ request cannot write outside its own work directory; a path is refused with `400
 
 `provenance_hash` digests the submitted input and the data files it wrote: for ngspice every
 produced file except the log, for CalculiX `job.dat` plus `job.frd`, for Gmsh the `.msh` it wrote,
-and for SU2 the configuration, the mesh and `history.csv`. Records that change on every otherwise
+for SU2 the configuration, the mesh and `history.csv`, for EnergyPlus the case, the weather file and
+`eplusout.csv`, and for OpenVSP the script and the sizes of the files it wrote (its results carry a
+per-run geometry id, so their bytes are not run-stable). Records that change on every otherwise
 identical run are excluded — the ngspice log (wall-clock timestamps and free memory), the CalculiX
-`.frd` header (date, time, host), the Gmsh console log (start/stop times and solve durations) and
-SU2's log (per-iteration timings) — while the CalculiX `.sta`/`.cvg`/`spooles.out` bookkeeping is
-listed as an artifact but kept out of the digest.
+`.frd` header (date, time, host), the Gmsh console log (start/stop times and solve durations), SU2's
+log (per-iteration timings) and EnergyPlus's `.end`/`.err` files (elapsed time and timestamps) —
+while the CalculiX
+`.sta`/`.cvg`/`spooles.out` bookkeeping is listed as an artifact but kept out of the digest.
 
 Adding an engine means implementing a process adapter that runs the real binary and parses its
 output, then verifying it against a closed-form or published reference. Registering a row in the

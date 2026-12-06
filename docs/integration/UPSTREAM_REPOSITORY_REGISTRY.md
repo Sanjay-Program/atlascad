@@ -7,7 +7,7 @@
 > Twenty-one external projects now have execution adapters (benchmark scope); every row without an
 > adapter says `NO ADAPTER`. Job execution through `/api/engines/run` is wired for whole solver
 > inputs (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`, SU2
-> `su2_config`).
+> `su2_config`, EnergyPlus `energyplus_case`, OpenVSP `openvsp_script`).
 > See [`../ecosystem/INTEGRATION_PROGRESS.md`](../ecosystem/INTEGRATION_PROGRESS.md).
 
 | Engine ID | Canonical Upstream Repository | Pinned Release / Commit | Primary Language | License | Target Integration Path | Current Status |
@@ -23,7 +23,7 @@
 | **openfoam** | `https://github.com/OpenFOAM/OpenFOAM-dev` | `v11` | C++ | GPL-3.0 | Case generator + runner subprocess | **BENCHMARK ADAPTER** |
 | **su2** | `https://github.com/su2code/SU2` | `v8.5.0` | C++ | LGPL-2.1 | Config generator + CLI worker | **BENCHMARK ADAPTER** |
 | **ifcopenshell**| `https://github.com/IfcOpenShell/IfcOpenShell`| `v0.7.0` | C++ / Python | LGPL-3.0 | CLI parser & serializer | **BENCHMARK ADAPTER** |
-| **energyplus** | `https://github.com/NREL/EnergyPlus` | `26.2.0` | C++ | BSD-3-Clause | IDF/epJSON generator + CLI runner | **BENCHMARK ADAPTER** (steady-state zone load) |
+| **energyplus** | `https://github.com/NREL/EnergyPlus` | `26.2.0` | C++ | BSD-3-Clause | IDF/epJSON generator + CLI runner | **BENCHMARK ADAPTER + job execution** (steady-state zone load; `energyplus_case`) |
 | **opensees** | `https://github.com/OpenSees/OpenSees` | `v3.6.0` | C++ / Tcl | BSD-like | Process-isolated CLI bridge | **BENCHMARK ADAPTER** |
 | **ngspice** | `https://github.com/ngspice/ngspice` | `ngspice-43` | C | BSD-3-Clause / LGPL | Shared library / CLI worker | **BENCHMARK ADAPTER** |
 | **kicad** | `https://gitlab.com/kicad/code/kicad` | `10.0.8` | C++ | GPL-3.0+ | File parser & `kicad-cli` runner | **BENCHMARK ADAPTER** (DRC clearance counts) |
@@ -32,7 +32,7 @@
 | **cantera** | `https://github.com/Cantera/cantera` | `v3.0.0` | C++ | BSD-3-Clause | C++ / Python bridge | **BENCHMARK ADAPTER** |
 | **dwsim** | `https://github.com/DanWBR/dwsim` | `v9.0.5` | C# / .NET | GPL-3.0 | .NET automation assembly | **Benchmark adapter** (`Automation3`) |
 | **rdkit** | `https://github.com/rdkit/rdkit` | `Release_2024_03_1` | C++ | BSD-3-Clause | C++ library / Python adapter | **BENCHMARK ADAPTER** |
-| **openvsp** | `https://github.com/OpenVSP/OpenVSP` | `3.57.1` | C++ | NASA Open Source 1.3 | CLI / `vspscript` generator | **BENCHMARK ADAPTER** (sphere area and volume) |
+| **openvsp** | `https://github.com/OpenVSP/OpenVSP` | `3.57.1` | C++ | NASA Open Source 1.3 | CLI / `vspscript` generator | **BENCHMARK ADAPTER + job execution** (sphere area and volume; `openvsp_script`) |
 | **jsbsim** | `https://github.com/JSBSim-Team/jsbsim` | `v1.2.0` | C++ | LGPL-2.1 | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
 | **mujoco** | `https://github.com/google-deepmind/mujoco` | `3.1.5` | C | Apache-2.0 | C API / Native wrapper | **BENCHMARK ADAPTER** |
 | **epanet** | `https://github.com/USEPA/EPANET` | `v2.2.0` | C | Public Domain / CC0 | C API (`libepanet2`) / CLI | **BENCHMARK ADAPTER** |

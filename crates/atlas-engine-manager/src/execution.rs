@@ -7,15 +7,17 @@
 //!
 //! Only adapters with a genuinely general entry point are wired here. Today those are ngspice, whose
 //! batch mode takes a whole SPICE deck, CalculiX, whose batch mode takes a whole `*INP` deck, Gmsh,
-//! whose batch mode takes a whole `.geo` script, and SU2, whose batch mode takes a configuration plus
-//! the mesh it names; all four take program text for the solver, so this endpoint executes what the
-//! caller writes, exactly like running `ngspice`, `ccx`, `gmsh` or `SU2_CFD` on the same files by
+//! whose batch mode takes a whole `.geo` script, SU2, whose batch mode takes a configuration plus
+//! the mesh it names, EnergyPlus, whose batch mode takes a whole `epJSON` case and an optional
+//! weather file, and OpenVSP, whose batch interpreter takes a whole AngelScript; all six take
+//! program text for the solver, so this endpoint executes what the caller writes, exactly like
+//! running `ngspice`, `ccx`, `gmsh`, `SU2_CFD`, `energyplus` or `vspscript` on the same files by
 //! hand. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
-use crate::{calculix, gmsh, ngspice, su2};
+use crate::{calculix, energyplus, gmsh, ngspice, openvsp, su2};
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -29,6 +31,10 @@ pub const CALCULIX_JOB_TYPE: &str = "calculix_input_deck";
 pub const GMSH_JOB_TYPE: &str = "gmsh_geo_mesh";
 /// Job type that submits an SU2 configuration and its mesh to `SU2_CFD`.
 pub const SU2_JOB_TYPE: &str = "su2_config";
+/// Job type that submits an EnergyPlus `epJSON` case, with an optional weather file.
+pub const ENERGYPLUS_JOB_TYPE: &str = "energyplus_case";
+/// Job type that submits an OpenVSP AngelScript to `vspscript`.
+pub const OPENVSP_JOB_TYPE: &str = "openvsp_script";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -64,6 +70,8 @@ pub struct JobParameter {
     pub name: &'static str,
     /// What the parameter carries, for a client building a submission form.
     pub label: &'static str,
+    /// Whether the job cannot run without it; a form may leave an optional one empty.
+    pub required: bool,
 }
 
 /// What an engine's adapter accepts: the job type and the parameters that carry the input text.
@@ -76,23 +84,45 @@ pub struct JobContract {
 const SPICE_DECK_PARAMETER: &[JobParameter] = &[JobParameter {
     name: "netlist",
     label: "SPICE deck",
+    required: true,
 }];
 const CALCULIX_DECK_PARAMETER: &[JobParameter] = &[JobParameter {
     name: "input_deck",
     label: "CalculiX input deck",
+    required: true,
 }];
 const GMSH_SCRIPT_PARAMETER: &[JobParameter] = &[JobParameter {
     name: "geo",
     label: "Gmsh `.geo` script",
+    required: true,
 }];
 const SU2_CASE_PARAMETERS: &[JobParameter] = &[
     JobParameter {
         name: "config",
         label: "SU2 `.cfg` configuration",
+        required: true,
     },
     JobParameter {
         name: "mesh",
         label: "Mesh the configuration names, in SU2 ASCII format",
+        required: true,
+    },
+];
+const OPENVSP_SCRIPT_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "script",
+    label: "OpenVSP AngelScript",
+    required: true,
+}];
+const ENERGYPLUS_CASE_PARAMETERS: &[JobParameter] = &[
+    JobParameter {
+        name: "epjson",
+        label: "EnergyPlus `epJSON` case",
+        required: true,
+    },
+    JobParameter {
+        name: "epw",
+        label: "Weather file, for a case with a run period (optional)",
+        required: false,
     },
 ];
 
@@ -116,6 +146,14 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: SU2_JOB_TYPE,
             parameters: SU2_CASE_PARAMETERS,
         }),
+        "energyplus" => Some(JobContract {
+            job_type: ENERGYPLUS_JOB_TYPE,
+            parameters: ENERGYPLUS_CASE_PARAMETERS,
+        }),
+        "openvsp" => Some(JobContract {
+            job_type: OPENVSP_JOB_TYPE,
+            parameters: OPENVSP_SCRIPT_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -128,6 +166,8 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "calculix" => &[CALCULIX_JOB_TYPE],
         "gmsh" => &[GMSH_JOB_TYPE],
         "su2" => &[SU2_JOB_TYPE],
+        "energyplus" => &[ENERGYPLUS_JOB_TYPE],
+        "openvsp" => &[OPENVSP_JOB_TYPE],
         _ => &[],
     }
 }
@@ -143,6 +183,8 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "calculix" => execute_calculix(req),
         "gmsh" => execute_gmsh(req),
         "su2" => execute_su2(req),
+        "energyplus" => execute_energyplus(req),
+        "openvsp" => execute_openvsp(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -464,6 +506,8 @@ fn execute_gmsh(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionErro
 
 /// Largest mesh accepted for a CFD job; a volume mesh is legitimately larger than a deck.
 pub const MAX_MESH_BYTES: usize = 4 * 1024 * 1024;
+/// Largest weather file accepted; a TMY3 `.epw` is a little under two megabytes.
+pub const MAX_WEATHER_BYTES: usize = 4 * 1024 * 1024;
 
 fn execute_su2(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
     match req.job_type.as_deref() {
@@ -594,6 +638,203 @@ fn execute_su2(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
     })
 }
 
+fn execute_openvsp(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    match req.job_type.as_deref() {
+        None | Some(OPENVSP_JOB_TYPE) => {}
+        Some(other) => {
+            return Err(ExecutionError::Unsupported(format!(
+                "`openvsp` has no job adapter for `{other}`: no solver was run; supported job types: {OPENVSP_JOB_TYPE}"
+            )));
+        }
+    }
+    let script = req
+        .parameters
+        .get("script")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExecutionError::Invalid(
+                "parameters.script is required: the AngelScript to run, as a string".to_string(),
+            )
+        })?;
+    if script.trim().is_empty() {
+        return Err(ExecutionError::Invalid(
+            "parameters.script is empty: there is no script to run".to_string(),
+        ));
+    }
+    if script.len() > MAX_NETLIST_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.script is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+            script.len()
+        )));
+    }
+    // `vspscript` runs the file's `main`, so a file without one cannot do anything. The check runs
+    // before the interpreter so an unrelated file is refused rather than reported as a compile
+    // error that names AngelScript's grammar.
+    if !script.contains("void main") {
+        return Err(ExecutionError::Invalid(
+            "parameters.script is not an OpenVSP script: it must define `void main()`".to_string(),
+        ));
+    }
+
+    require_installed(
+        "openvsp",
+        openvsp::discover_executable(),
+        "put vspscript on PATH or set ATLAS_OPENVSP",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = openvsp::run_script(script, timeout).map_err(ExecutionError::SolverFailed)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+
+    let artifacts: Vec<Value> = run
+        .artifacts
+        .iter()
+        .map(|artifact| json!({ "name": artifact.name, "bytes": artifact.bytes }))
+        .collect();
+    let mut warnings = Vec::new();
+    if run.log.len() > MAX_LOG_BYTES {
+        warnings.push(format!(
+            "the interpreter log was {} bytes; only the last {MAX_LOG_BYTES} are returned",
+            run.log.len()
+        ));
+    }
+    if run.artifacts.is_empty() {
+        warnings.push(
+            "the script wrote no files: its results exist only in what it printed to the log"
+                .to_string(),
+        );
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": OPENVSP_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "exit_code": run.exit_code,
+            "script_bytes": script.len(),
+            "log": log,
+            "artifacts": artifacts,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
+/// Optional weather file submitted with an EnergyPlus case: empty means none was given.
+fn optional_weather(req: &EngineJobRequest) -> Result<Option<&str>, ExecutionError> {
+    match req.parameters.get("epw").and_then(Value::as_str) {
+        None => Ok(None),
+        Some(text) if text.trim().is_empty() => Ok(None),
+        Some(text) if text.len() > MAX_WEATHER_BYTES => Err(ExecutionError::Invalid(format!(
+            "parameters.epw is {} bytes; the limit is {MAX_WEATHER_BYTES}",
+            text.len()
+        ))),
+        // An EPW opens with a `LOCATION` header line. Refusing anything else keeps an unrelated
+        // file from being handed to the simulator, which would report a parser error instead.
+        Some(text) if !text.trim_start().starts_with("LOCATION") => Err(ExecutionError::Invalid(
+            "parameters.epw is not an EPW weather file: its first line must begin with `LOCATION`"
+                .to_string(),
+        )),
+        Some(text) => Ok(Some(text)),
+    }
+}
+
+fn execute_energyplus(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    match req.job_type.as_deref() {
+        None | Some(ENERGYPLUS_JOB_TYPE) => {}
+        Some(other) => {
+            return Err(ExecutionError::Unsupported(format!(
+                "`energyplus` has no job adapter for `{other}`: no solver was run; supported job types: {ENERGYPLUS_JOB_TYPE}"
+            )));
+        }
+    }
+    let case = req
+        .parameters
+        .get("epjson")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ExecutionError::Invalid(
+                "parameters.epjson is required: the EnergyPlus case to run, as a string"
+                    .to_string(),
+            )
+        })?;
+    if case.trim().is_empty() {
+        return Err(ExecutionError::Invalid(
+            "parameters.epjson is empty: there is no case to run".to_string(),
+        ));
+    }
+    if case.len() > MAX_NETLIST_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.epjson is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+            case.len()
+        )));
+    }
+    // An epJSON case is a JSON object of named objects, so text that does not open with one is not
+    // a case. The check runs before the simulator so an unrelated file is refused rather than
+    // reported back as a confusing parse error.
+    if !case.trim_start().starts_with('{') {
+        return Err(ExecutionError::Invalid(
+            "parameters.epjson is not an EnergyPlus case: it must be a JSON object".to_string(),
+        ));
+    }
+    let weather = optional_weather(req)?;
+
+    require_installed(
+        "energyplus",
+        energyplus::discover_executable(),
+        "put energyplus on PATH or set ATLAS_ENERGYPLUS",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = energyplus::run_case(case, weather, timeout).map_err(ExecutionError::SolverFailed)?;
+    let log = tail(&run.log, MAX_LOG_BYTES);
+
+    let artifacts: Vec<Value> = run
+        .artifacts
+        .iter()
+        .map(|artifact| json!({ "name": artifact.name, "bytes": artifact.bytes }))
+        .collect();
+    let mut warnings = Vec::new();
+    if run.log.len() > MAX_LOG_BYTES {
+        warnings.push(format!(
+            "the solver log was {} bytes; only the last {MAX_LOG_BYTES} are returned",
+            run.log.len()
+        ));
+    }
+    if run.report_rows == 0 {
+        warnings.push(
+            "the run wrote no CSV report: the case asked for no hourly output variable".to_string(),
+        );
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": ENERGYPLUS_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "exit_code": run.exit_code,
+            "case_bytes": case.len(),
+            "weather_bytes": weather.map_or(0, str::len),
+            // The simulator's own error counts, distinct from this response's `warnings`.
+            "solver_warning_count": run.warnings,
+            "solver_severe_error_count": run.severe_errors,
+            "report_rows": run.report_rows,
+            "log": log,
+            "artifacts": artifacts,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 /// Last `limit` bytes of `text`, cut on a character boundary and marked when shortened.
 fn tail(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -622,6 +863,98 @@ mod tests {
         }
     }
 
+    /// A script is run by the interpreter as written, and the digest is stable across runs even
+    /// though OpenVSP writes a per-run geometry id into its results.
+    #[test]
+    fn an_openvsp_script_runs_and_hashes_the_same_twice() -> Result<(), String> {
+        if openvsp::discover_executable().is_none() {
+            eprintln!("SKIP: vspscript is not installed in this environment");
+            return Ok(());
+        }
+        let script = r#"void main()
+{
+    string eid = AddGeom( "ELLIPSOID", "" );
+    SetParmVal( eid, "X_Len", "BBox", 2.0 );
+    SetParmVal( eid, "Y_Len", "BBox", 2.0 );
+    SetParmVal( eid, "Z_Len", "BBox", 2.0 );
+    Update();
+    ComputeCompGeom( SET_ALL, false, 0 );
+    string comp = FindLatestResultsID( "Comp_Geom" );
+    WriteResultsCSVFile( comp, "comp.csv" );
+}
+"#;
+        let result = execute(&request(
+            "openvsp",
+            Some(OPENVSP_JOB_TYPE),
+            json!({ "script": script }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["exit_code"], 0);
+        assert_eq!(result.output["script_bytes"], script.len());
+        assert!(
+            result.warnings.is_empty(),
+            "a script that wrote a file needs no warning: {:?}",
+            result.warnings
+        );
+        let artifacts = result.output["artifacts"]
+            .as_array()
+            .ok_or("artifacts")?
+            .clone();
+        assert_eq!(artifacts.len(), 1, "artifacts: {artifacts:?}");
+        assert_eq!(artifacts[0]["name"], "comp.csv");
+        assert!(artifacts[0]["bytes"].as_u64().unwrap_or(0) > 0);
+
+        let again = execute(&request(
+            "openvsp",
+            Some(OPENVSP_JOB_TYPE),
+            json!({ "script": script }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(again.provenance_hash, result.provenance_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn a_script_that_is_not_one_is_refused_before_the_interpreter_runs() -> Result<(), String> {
+        match execute(&request("openvsp", Some(OPENVSP_JOB_TYPE), json!({}))) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("parameters.script"), "{message}");
+            }
+            other => return Err(format!("expected a missing script refusal, got {other:?}")),
+        }
+        match execute(&request(
+            "openvsp",
+            Some(OPENVSP_JOB_TYPE),
+            json!({ "script": "CreateGeom()" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("void main"), "{message}");
+            }
+            other => return Err(format!("expected a non-script refusal, got {other:?}")),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_openvsp_script_the_interpreter_rejects_is_a_solver_failure() -> Result<(), String> {
+        if openvsp::discover_executable().is_none() {
+            eprintln!("SKIP: vspscript is not installed in this environment");
+            return Ok(());
+        }
+        match execute(&request(
+            "openvsp",
+            Some(OPENVSP_JOB_TYPE),
+            json!({ "script": "void main() { NoSuchFunction(); }" }),
+        )) {
+            Err(ExecutionError::SolverFailed(message)) => {
+                assert!(message.contains("NoSuchFunction"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a solver failure, got {other:?}")),
+        }
+    }
+
     #[test]
     fn a_missing_binary_is_unavailable_while_a_started_solver_is_a_failure() -> Result<(), String> {
         // No binary: the engine is unavailable and nothing was started.
@@ -641,7 +974,14 @@ mod tests {
 
     #[test]
     fn every_adapter_states_one_job_type_and_the_parameters_it_needs() -> Result<(), String> {
-        for engine_id in ["ngspice", "calculix", "gmsh", "su2"] {
+        for engine_id in [
+            "ngspice",
+            "calculix",
+            "gmsh",
+            "su2",
+            "energyplus",
+            "openvsp",
+        ] {
             let contract = contract(engine_id)
                 .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
             assert_eq!(
@@ -660,11 +1000,37 @@ mod tests {
                 );
             }
         }
-        // The two decks and the script are single-file jobs; only SU2 names a second file.
+        // The two decks and the script are single-file jobs; SU2 names a second file, and
+        // EnergyPlus's weather file is optional because a design-day case does not read one.
         assert_eq!(contract("ngspice").map(|c| c.parameters.len()), Some(1));
         assert_eq!(contract("calculix").map(|c| c.parameters.len()), Some(1));
         assert_eq!(contract("gmsh").map(|c| c.parameters.len()), Some(1));
         assert_eq!(contract("su2").map(|c| c.parameters.len()), Some(2));
+        let energyplus = contract("energyplus").ok_or("energyplus states no contract")?;
+        assert_eq!(energyplus.parameters.len(), 2);
+        assert!(
+            energyplus
+                .parameters
+                .iter()
+                .all(|parameter| parameter.name != "epw" || !parameter.required),
+            "a design-day case runs without a weather file, so `epw` must be optional"
+        );
+        assert!(
+            energyplus
+                .parameters
+                .iter()
+                .any(|parameter| parameter.name == "epjson" && parameter.required),
+            "the case itself is required"
+        );
+        assert_eq!(
+            contract("openvsp").map(|c| c.parameters.len()),
+            Some(1),
+            "a script is a single file"
+        );
+        assert!(
+            contract("openvsp").is_some_and(|c| c.parameters[0].required),
+            "the script is required"
+        );
         assert!(contract("openfoam").is_none());
         assert!(
             supported_job_types("openfoam").is_empty(),
@@ -997,6 +1363,107 @@ mod tests {
             Err(ExecutionError::SolverFailed(message)) => {
                 assert!(message.contains("SU2_CFD rejected"), "{message}");
                 assert!(message.contains("slip walls"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a solver failure, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn an_energyplus_case_that_is_not_one_is_refused_before_the_simulator_runs()
+    -> Result<(), String> {
+        match execute(&request("energyplus", Some(ENERGYPLUS_JOB_TYPE), json!({}))) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("parameters.epjson"), "{message}");
+            }
+            other => return Err(format!("expected a missing case refusal, got {other:?}")),
+        }
+        match execute(&request(
+            "energyplus",
+            Some(ENERGYPLUS_JOB_TYPE),
+            json!({ "epjson": "Version,26.2;" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("JSON object"), "{message}");
+            }
+            other => return Err(format!("expected a non-JSON refusal, got {other:?}")),
+        }
+        // A weather file that is not an EPW is refused by its header before anything runs.
+        let case = energyplus::design_day_case();
+        match execute(&request(
+            "energyplus",
+            Some(ENERGYPLUS_JOB_TYPE),
+            json!({ "epjson": case, "epw": "not a weather file" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("LOCATION"), "{message}");
+                Ok(())
+            }
+            other => Err(format!("expected a weather-file refusal, got {other:?}")),
+        }
+    }
+
+    #[test]
+    fn a_design_day_case_runs_on_energyplus_and_hashes_the_same_twice() -> Result<(), String> {
+        if energyplus::discover_executable().is_none() {
+            eprintln!("SKIP: energyplus is not installed in this environment");
+            return Ok(());
+        }
+        let case = energyplus::design_day_case();
+        let parameters = json!({ "epjson": case });
+        let result = execute(&request(
+            "energyplus",
+            Some(ENERGYPLUS_JOB_TYPE),
+            parameters.clone(),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert!(result.success);
+        assert_eq!(result.output["exit_code"].as_u64(), Some(0));
+        assert_eq!(result.output["weather_bytes"].as_u64(), Some(0));
+        assert_eq!(result.output["solver_severe_error_count"].as_u64(), Some(0));
+        assert!(
+            result.output["report_rows"].as_u64().unwrap_or(0) > 0,
+            "the case asks for an hourly report: {}",
+            result.output
+        );
+        let names: Vec<&str> = result.output["artifacts"]
+            .as_array()
+            .map(|artifacts| {
+                artifacts
+                    .iter()
+                    .filter_map(|artifact| artifact["name"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(names.contains(&"eplusout.csv"), "artifacts: {names:?}");
+        assert!(names.contains(&"eplusout.end"), "artifacts: {names:?}");
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+
+        let again = execute(&request(
+            "energyplus",
+            Some(ENERGYPLUS_JOB_TYPE),
+            parameters,
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(again.provenance_hash, result.provenance_hash);
+        Ok(())
+    }
+
+    #[test]
+    fn a_case_energyplus_rejects_is_reported_as_a_solver_failure() -> Result<(), String> {
+        if energyplus::discover_executable().is_none() {
+            eprintln!("SKIP: energyplus is not installed in this environment");
+            return Ok(());
+        }
+        let case = r#"{"Version": {"Version 1": {"version_identifier": "26.2"}},
+            "Bogus:Object": {"Only": {"field": 1}}}"#;
+        match execute(&request(
+            "energyplus",
+            Some(ENERGYPLUS_JOB_TYPE),
+            json!({ "epjson": case }),
+        )) {
+            Err(ExecutionError::SolverFailed(message)) => {
+                assert!(message.contains("did not finish the case"), "{message}");
                 Ok(())
             }
             other => Err(format!("expected a solver failure, got {other:?}")),

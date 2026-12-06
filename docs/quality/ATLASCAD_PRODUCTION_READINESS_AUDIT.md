@@ -99,16 +99,22 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
   (`parameters.input_deck` is required) and a submitted `calculix_input_deck` runs `ccx`; `gmsh`
   likewise answers `400` for a missing `parameters.geo` and meshes a submitted `gmsh_geo_mesh`
   script; `su2` answers `400` for a missing `parameters.config` or `parameters.mesh` and solves a
-  submitted `su2_config`; engines without an adapter still answer `501` with the same message.
-- **Remaining risk:** twenty-one engines have a real benchmarked adapter and four execute
-  submitted solver inputs. `/api/engines` now publishes those four `job_contracts` (job type plus
-  the parameter names the adapter reads) and the engine manager builds its run actions from them:
-  **Run Job** is enabled only for `ngspice`, `calculix`, `gmsh` and `su2`, and opens a submission
-  form pre-filled with the input the adapter's tests run, so a studio action submits a job the
-  server actually executes and the console prints the solver's own log, warnings and digest. Run
-  actions on the other twenty engines are disabled and name the reason; a request that bypasses
-  the UI still receives `501`. The form is not yet pre-filled from the active document — the
-  caller edits the example text rather than the studio exporting the model into the deck.
+  submitted `su2_config`; `energyplus` answers `400` for a case that is not a JSON object and
+  simulates a submitted `energyplus_case`; `openvsp` answers `400` for a script with no `void main`
+  and runs a submitted `openvsp_script`; engines without an adapter still answer `501` with the
+  same message. A solver that is installed but times out answers `422` rather than `501`, since the
+  job did start.
+- **Remaining risk:** twenty-one engines have a real benchmarked adapter and six execute
+  submitted solver inputs. `/api/engines` now publishes their `job_contracts` (job type plus the
+  parameter names the adapter reads, marking an optional one) and the engine manager builds its
+  run actions from them: **Run Job** is enabled only for `ngspice`, `calculix`, `gmsh`, `su2`,
+  `energyplus` and `openvsp`, and opens a submission form holding the input the adapter's tests
+  run, so a studio action submits a job the server actually executes and the console prints the
+  solver's own log, warnings and digest. Run actions on the other eighteen engines are disabled and
+  name the reason; a request that bypasses the UI still receives `501`. The form is not yet
+  pre-filled from the active document — the caller edits the example text rather than the studio
+  exporting the model into the deck — and the EnergyPlus form starts empty because a case is too
+  large to ship as an example.
 
 ### PR-002 (P1) — Workflows auto-approved sensitive actions by default
 

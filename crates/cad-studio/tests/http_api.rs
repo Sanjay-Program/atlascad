@@ -4092,7 +4092,14 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
     contracted.sort_unstable();
     assert_eq!(
         contracted,
-        ["calculix", "gmsh", "ngspice", "su2"],
+        [
+            "calculix",
+            "energyplus",
+            "gmsh",
+            "ngspice",
+            "openvsp",
+            "su2"
+        ],
         "job contracts: {contracts:?}"
     );
     for contract in contracts {
@@ -4111,8 +4118,13 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
                 .is_some_and(|name| !name.is_empty())),
             "{engine} must name every parameter it reads"
         );
-        // A deck or script is one file; SU2 additionally names the mesh it solves on.
-        let expected = if engine == "su2" { 2 } else { 1 };
+        // A deck or script is one file; SU2 names the mesh it solves on, and EnergyPlus's second
+        // parameter is the weather file a design-day case does not need.
+        let expected = if engine == "su2" || engine == "energyplus" {
+            2
+        } else {
+            1
+        };
         assert_eq!(parameters.len(), expected, "{engine} parameter count");
     }
 
@@ -4346,6 +4358,130 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(failed["error"]["kind"], "solver_failed");
         let message = failed["error"]["message"].as_str().ok_or("message")?;
         assert!(message.contains("gmsh rejected"), "{message}");
+    }
+
+    // 16d. OpenVSP runs a submitted AngelScript. Text with no entry point is the caller's mistake,
+    // refused before the interpreter starts.
+    let not_a_script = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "openvsp", "job_type": "openvsp_script", "parameters": {"script": "CreateGeom()"}}"#,
+    )?;
+    assert_eq!(not_a_script.status, 400);
+    let not_a_script = json(&not_a_script)?;
+    assert_eq!(not_a_script["error"]["kind"], "bad_request");
+
+    if atlas_engine_manager::openvsp::discover_executable().is_some() {
+        // 16e. A submitted script really runs: the interpreter's exit code and the file it wrote
+        // come back, with a digest that is stable across runs.
+        let script = "void main()\n{\n    string eid = AddGeom( \"ELLIPSOID\", \"\" );\n\
+            SetParmVal( eid, \"X_Len\", \"BBox\", 2.0 );\n\
+            SetParmVal( eid, \"Y_Len\", \"BBox\", 2.0 );\n\
+            SetParmVal( eid, \"Z_Len\", \"BBox\", 2.0 );\n    Update();\n\
+            ComputeCompGeom( SET_ALL, false, 0 );\n\
+            string comp = FindLatestResultsID( \"Comp_Geom\" );\n\
+            WriteResultsCSVFile( comp, \"comp.csv\" );\n}\n";
+        let request_body = serde_json::json!({
+            "engine_id": "openvsp",
+            "job_type": "openvsp_script",
+            "parameters": { "script": script }
+        });
+        let completed = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let body = String::from_utf8_lossy(&completed.body).into_owned();
+        assert_eq!(completed.status, 200, "{body}");
+        let completed = json(&completed)?;
+        assert_eq!(completed["engine_id"], "openvsp");
+        assert_eq!(completed["job_type"], "openvsp_script");
+        assert_eq!(completed["metrics"]["exit_code"], 0);
+        assert_eq!(completed["metrics"]["script_bytes"], script.len());
+        assert!(
+            completed["metrics"]["artifacts"]
+                .as_array()
+                .map(|artifacts| artifacts.iter().any(|a| a["name"] == "comp.csv"))
+                .unwrap_or(false),
+            "the results file must be listed as an artifact: {}",
+            completed["metrics"]
+        );
+        assert_eq!(completed["warnings"], serde_json::json!([]));
+        let digest = completed["provenance_hash"].as_str().ok_or("provenance")?;
+        assert!(digest.starts_with("fnv1a64-"), "{digest}");
+
+        let again = post(addr, "/api/engines/run", &request_body.to_string())?;
+        assert_eq!(again.status, 200);
+        let again = json(&again)?;
+        assert_eq!(again["provenance_hash"], digest);
+
+        // 16f. A script the interpreter rejects is a failed computation with its own words.
+        let broken = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id": "openvsp", "job_type": "openvsp_script", "parameters": {"script": "void main() { NoSuchFunction(); }"}}"#,
+        )?;
+        assert_eq!(broken.status, 422);
+        let broken = json(&broken)?;
+        assert_eq!(broken["error"]["kind"], "solver_failed");
+        let message = broken["error"]["message"].as_str().ok_or("message")?;
+        assert!(message.contains("NoSuchFunction"), "{message}");
+    }
+
+    // 16a. EnergyPlus takes a whole `epJSON` case and an optional weather file. Text that is not a
+    // JSON object is the caller's mistake, refused before the simulator starts.
+    let not_a_case = post(
+        addr,
+        "/api/engines/run",
+        r#"{"engine_id": "energyplus", "job_type": "energyplus_case", "parameters": {"epjson": "Version,26.2;"}}"#,
+    )?;
+    assert_eq!(not_a_case.status, 400);
+    let not_a_case = json(&not_a_case)?;
+    assert_eq!(not_a_case["error"]["kind"], "bad_request");
+
+    if atlas_engine_manager::energyplus::discover_executable().is_some() {
+        // 16b. A submitted design-day case really simulates: the exit code, the simulator's own
+        // error counts and the report it wrote come back, not a synthesized energy figure.
+        let case = atlas_engine_manager::energyplus::design_day_case();
+        let request_body = serde_json::json!({
+            "engine_id": "energyplus",
+            "job_type": "energyplus_case",
+            "parameters": { "epjson": case }
+        });
+        let completed = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let body = String::from_utf8_lossy(&completed.body).into_owned();
+        assert_eq!(completed.status, 200, "{body}");
+        let completed = json(&completed)?;
+        assert_eq!(completed["engine_id"], "energyplus");
+        assert_eq!(completed["job_type"], "energyplus_case");
+        assert_eq!(completed["metrics"]["exit_code"], 0);
+        assert_eq!(completed["metrics"]["solver_severe_error_count"], 0);
+        assert!(
+            completed["metrics"]["report_rows"].as_u64().unwrap_or(0) > 0,
+            "the case asks for an hourly report: {}",
+            completed["metrics"]
+        );
+        assert!(
+            completed["metrics"]["artifacts"]
+                .as_array()
+                .map(|artifacts| artifacts.iter().any(|a| a["name"] == "eplusout.csv"))
+                .unwrap_or(false),
+            "the report must be listed as an artifact"
+        );
+        assert!(
+            completed["provenance_hash"]
+                .as_str()
+                .ok_or("provenance")?
+                .starts_with("fnv1a64-")
+        );
+
+        // 16c. A case the simulator rejects is a failed computation with its own words.
+        let broken = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id": "energyplus", "job_type": "energyplus_case", "parameters": {"epjson": "{\"Version\": {\"Version 1\": {\"version_identifier\": \"26.2\"}}, \"Bogus:Object\": {\"Only\": {\"field\": 1}}}"}}"#,
+        )?;
+        assert_eq!(broken.status, 422);
+        let broken = json(&broken)?;
+        assert_eq!(broken["error"]["kind"], "solver_failed");
+        let message = broken["error"]["message"].as_str().ok_or("message")?;
+        assert!(message.contains("did not finish the case"), "{message}");
     }
 
     // 16. SU2 takes a configuration plus the mesh it names. A configuration that never names its

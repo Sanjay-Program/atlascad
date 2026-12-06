@@ -19,8 +19,10 @@ Every adapter is benchmark-scoped: `/api/engines/health` reports the detected bi
 module and `/api/engines/benchmark` returns the measured comparison against the independent
 reference. Job execution through `/api/engines/run` exists where an adapter has a general entry
 point — `ngspice` runs a submitted `spice_netlist` deck, `calculix` a submitted
-`calculix_input_deck`, `gmsh` a submitted `gmsh_geo_mesh` script and `su2` a submitted `su2_config`
-with its mesh — and the other engines refuse with `501` and name the job types they support.
+`calculix_input_deck`, `gmsh` a submitted `gmsh_geo_mesh` script, `su2` a submitted `su2_config`
+with its mesh, `energyplus` a submitted `energyplus_case` with an optional weather file and
+`openvsp` a submitted `openvsp_script` — and the other engines refuse with `501` and name the job
+types they support.
 
 ## Researched, not integrated
 

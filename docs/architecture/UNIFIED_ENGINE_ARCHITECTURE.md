@@ -48,7 +48,9 @@ solver takes its own input format.
 `EngineManager::execute_job` delegates to `atlas_engine_manager::execution::execute`, which owns the
 only job semantics the project implements. An engine is wired there only when its solver has a
 genuinely general entry point — a whole solver input that the tool reads in batch mode — so a job
-always means "run this input", which is exactly what running the solver by hand would do:
+always means "run this input", which is exactly what running the solver by hand would do. Each
+entry also states its contract (job type and parameter names) through `execution::contract`, which
+`GET /api/engines` publishes so a client can build a valid submission:
 
 | Engine | `job_type` | Parameter | Runs |
 | --- | --- | --- | --- |
@@ -56,10 +58,14 @@ always means "run this input", which is exactly what running the solver by hand 
 | `calculix` | `calculix_input_deck` | `parameters.input_deck` | `ccx` on the submitted `.inp` |
 | `gmsh` | `gmsh_geo_mesh` | `parameters.geo` | `gmsh -nt 1 -3 -format msh2` on the submitted `.geo` |
 | `su2` | `su2_config` | `parameters.config` + `parameters.mesh` | `SU2_CFD job.cfg`, mesh written under the configuration's `MESH_FILENAME` |
+| `energyplus` | `energyplus_case` | `parameters.epjson` (+ optional `parameters.epw`) | `energyplus -d out job.epJSON`, with `-w job.epw` when a weather file is submitted |
+| `openvsp` | `openvsp_script` | `parameters.script` | `vspscript -script job.vspscript` on the submitted AngelScript |
 
 Every other engine or job type returns `ExecutionError::Unsupported` (HTTP `501`) naming the
 supported types; a malformed request returns `Invalid` (`400`); a solver that runs and rejects the
-deck returns `SolverFailed` (`422`) carrying the solver's own log. No path synthesizes a result.
+deck, fails to start, or exceeds its timeout returns `SolverFailed` (`422`) carrying the solver's
+own log or process error. Availability is checked before the job starts, so only an absent binary
+is reported as an unavailable engine. No path synthesizes a result.
 
 ---
 

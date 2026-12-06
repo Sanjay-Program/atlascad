@@ -5,7 +5,8 @@
 > **Status correction (2026-12-05).** `ADAPTED` here previously meant only "source identified".
 > Twenty-one external projects now have execution adapters (benchmark scope); every other external
 > row is `NO ADAPTER`. Job execution through `/api/engines/run` is wired for whole solver inputs
-> (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`, SU2 `su2_config`).
+> (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`, SU2 `su2_config`,
+> EnergyPlus `energyplus_case`, OpenVSP `openvsp_script`).
 > See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This registry catalogs the primary upstream open-source projects evaluated and integrated into the AtlasCAD unified engineering ecosystem. Every project is audited for license compatibility, technical architecture, and integration boundaries.
@@ -86,7 +87,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **OpenVSP** | `github.com/OpenVSP/OpenVSP` | `OpenVSP-3.38.0`| NASA Open Source 1.3 | C++ | Parametric aircraft geometric modeling and aerodynamic evaluation | CLI / VSP3 script generator | **NO ADAPTER** |
+| **OpenVSP** | `github.com/OpenVSP/OpenVSP` | `3.57.1` | NASA Open Source 1.3 | C++ | Parametric aircraft geometric modeling and aerodynamic evaluation | `vspscript` batch interpreter | **BENCHMARK ADAPTER + job execution** (`openvsp_script`) |
 | **JSBSim** | `github.com/JSBSim-Team/jsbsim` | `v1.2.0` | LGPL-2.1 | C++ | 6-DOF flight dynamics and control system modeling | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
 | **MuJoCo** | `github.com/google-deepmind/mujoco` | `3.1.5` | Apache-2.0 | C | High-speed multi-joint contact physics and robot dynamics | C API / Native wrapper | **BENCHMARK ADAPTER** |
 | **ROS 2** | `github.com/ros2/ros2` | `Iron / Jazzy` | Apache-2.0 | C++ / Python | Robot operating system, kinematic chains (URDF), workcells | URDF parser & ROS2 node bridge | **NO ADAPTER** |

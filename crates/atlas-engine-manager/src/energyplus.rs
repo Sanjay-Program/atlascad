@@ -1,4 +1,8 @@
-//! Real EnergyPlus benchmark adapter, running `energyplus`.
+//! Real EnergyPlus adapter, running `energyplus` for both the benchmark and submitted jobs.
+//!
+//! Two entry points share the same binary and timeout handling: `run_steady_load_benchmark` runs the
+//! case below and checks it against a closed form, while `run_case` runs a caller's whole `epJSON`
+//! case, with an optional weather file, and reports what the simulator wrote.
 //!
 //! EnergyPlus is a whole-building energy simulator. This adapter writes a one-zone case whose
 //! steady-state answer is fixed by hand rather than by the solver: a 5 × 5 × 3 m box whose six
@@ -194,11 +198,18 @@ fn faces() -> Vec<Face> {
     ]
 }
 
+/// The benchmark's one-zone design-day case.
+///
+/// This is also the sample a caller can start from: EnergyPlus needs a complete case file, so the
+/// adapter publishes the one its own benchmark runs rather than asking a client to write the first
+/// few hundred lines of schema.
+///
 /// EnergyPlus's input is JSON (`epJSON`), whose field names are explicit. The IDD's own field
 /// order changed between releases — the space name appeared, the ideal-loads setpoints went away —
 /// so positional IDF text breaks on upgrade, while this file keeps working as long as the schema
 /// accepts the named fields.
-fn case_text() -> String {
+#[must_use]
+pub fn design_day_case() -> String {
     let mut surfaces = Vec::new();
     let mut convection = Vec::new();
     for face in faces() {
@@ -453,6 +464,191 @@ fn case_text() -> String {
     )
 }
 
+/// A file the solver wrote, named as it appears in the run's output directory.
+#[derive(Debug, Clone, Serialize)]
+pub struct CaseFile {
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// Verified result of one real EnergyPlus run of a submitted case.
+#[derive(Debug, Clone, Serialize)]
+pub struct CaseRun {
+    pub solver_version: String,
+    pub executable: String,
+    pub exit_code: Option<i32>,
+    /// Warning and severe-error counts from `eplusout.end`.
+    pub warnings: usize,
+    pub severe_errors: usize,
+    /// Data rows in `eplusout.csv`, zero when the case asked for no CSV report.
+    pub report_rows: usize,
+    pub log: String,
+    pub artifacts: Vec<CaseFile>,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted case and weather text and the CSV EnergyPlus wrote.
+    pub provenance_hash: String,
+}
+
+/// Read the closing line of `eplusout.end`: `EnergyPlus Completed Successfully-- 3 Warning;
+/// 0 Severe Errors; Elapsed Time=00:00:00.05`.
+///
+/// Returns whether the run completed, plus its warning and severe counts. The elapsed time is
+/// dropped: it changes on every run, so it is not part of anything compared over time.
+fn parse_summary(summary: &str) -> (bool, usize, usize) {
+    let completed = summary.contains("Completed Successfully");
+    let count_before = |needle: &str| -> usize {
+        summary
+            .split(needle)
+            .next()
+            .and_then(|prefix| {
+                prefix
+                    .rsplit(|character: char| !character.is_ascii_digit())
+                    .find(|digits| !digits.is_empty())
+            })
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or(0)
+    };
+    let warnings = count_before("Warning");
+    let severe = count_before("Severe Error");
+    (completed, warnings, severe)
+}
+
+/// Run a caller-supplied `epJSON` case through `energyplus` and return what it wrote.
+///
+/// The case is written verbatim as `job.epJSON` and run as `energyplus -d out job.epJSON`, exactly
+/// as it would be by hand. A weather file is optional: a case made only of sizing periods (a design
+/// day) needs none, while a case with a run period needs the `.epw` text it would otherwise load.
+/// A case EnergyPlus rejects returns `Err` carrying the simulator's own severe or fatal line; a
+/// case that runs is reported with its exit code, summary and written files.
+pub fn run_case(case: &str, weather: Option<&str>, timeout: Duration) -> Result<CaseRun, String> {
+    let (executable, version) = available()
+        .ok_or("EnergyPlus is not installed: put energyplus on PATH or set ATLAS_ENERGYPLUS")?;
+    let started = Instant::now();
+    let workspace = env::temp_dir().join(format!(
+        "atlas-energyplus-job-{}-{}",
+        std::process::id(),
+        started.elapsed().as_nanos()
+    ));
+    fs::create_dir_all(&workspace)
+        .map_err(|error| format!("cannot create the case directory: {error}"))?;
+    fs::write(workspace.join("job.epJSON"), case)
+        .map_err(|error| format!("cannot write the case: {error}"))?;
+    if let Some(weather) = weather {
+        fs::write(workspace.join("job.epw"), weather)
+            .map_err(|error| format!("cannot write the weather file: {error}"))?;
+    }
+
+    // EnergyPlus prints its progress, so the log goes to a file rather than a pipe that could fill.
+    let log_path = workspace.join("energyplus.log");
+    let log = fs::File::create(&log_path)
+        .map_err(|error| format!("cannot create EnergyPlus's log: {error}"))?;
+    let errors = log
+        .try_clone()
+        .map_err(|error| format!("cannot duplicate the log handle: {error}"))?;
+    let mut command = Command::new(&executable);
+    command.arg("-d").arg("out");
+    if weather.is_some() {
+        command.arg("-w").arg("job.epw");
+    }
+    command
+        .arg("job.epJSON")
+        .current_dir(&workspace)
+        .stdout(log)
+        .stderr(errors);
+    let exit_code = match run_solver(command, timeout) {
+        Ok(exit_code) => exit_code,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&workspace);
+            return Err(error);
+        }
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let out = workspace.join("out");
+    let summary = fs::read_to_string(out.join("eplusout.end")).unwrap_or_default();
+    let (completed, warnings, severe_errors) = parse_summary(&summary);
+    let solver_log = fs::read_to_string(&log_path).unwrap_or_default();
+    if !completed {
+        let detail = fs::read_to_string(out.join("eplusout.err"))
+            .unwrap_or_default()
+            .lines()
+            .find(|line| line.contains("** Severe  **") || line.contains("**  Fatal  **"))
+            .map(str::trim)
+            .map(str::to_string)
+            // A case can fail before the error file exists (a malformed epJSON is rejected on
+            // parse); the simulator's own last output line is then the only report there is.
+            .or_else(|| {
+                solver_log
+                    .lines()
+                    .last()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "EnergyPlus did not report success".to_string());
+        let _ = fs::remove_dir_all(&workspace);
+        return Err(format!("EnergyPlus did not finish the case: {detail}"));
+    }
+
+    let csv = fs::read(out.join("eplusout.csv")).unwrap_or_default();
+    let report_rows = String::from_utf8_lossy(&csv)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        .saturating_sub(1);
+    let mut artifacts: Vec<CaseFile> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&out) {
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.path().is_file() {
+                continue;
+            }
+            artifacts.push(CaseFile {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                bytes: entry.metadata().map_or(0, |metadata| metadata.len()),
+            });
+        }
+    }
+    artifacts.sort_by(|left, right| left.name.cmp(&right.name));
+    let _ = fs::remove_dir_all(&workspace);
+
+    Ok(CaseRun {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        exit_code,
+        warnings,
+        severe_errors,
+        report_rows,
+        log: solver_log,
+        artifacts,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&[
+            case.as_bytes(),
+            weather.unwrap_or_default().as_bytes(),
+            &csv,
+        ]),
+    })
+}
+
+/// Run the prepared `energyplus` command in its own directory, returning the exit code.
+fn run_solver(mut command: Command, timeout: Duration) -> Result<Option<i32>, String> {
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start energyplus: {error}"))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code()),
+            Ok(None) if started.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("energyplus exceeded {} s", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => return Err(format!("cannot wait for energyplus: {error}")),
+        }
+    }
+}
+
 /// The last row of `eplusout.csv`, with the cooling rate and zone temperature pulled out by column
 /// name so a changed column order cannot silently compare the wrong numbers.
 fn parse_last_hour(csv: &str) -> Result<(f64, f64), String> {
@@ -488,7 +684,7 @@ fn parse_last_hour(csv: &str) -> Result<(f64, f64), String> {
 pub fn run_steady_load_benchmark(timeout: Duration) -> Result<EnergyPlusBenchmark, String> {
     let (executable, version) = available()
         .ok_or("EnergyPlus is not installed: put energyplus on PATH or set ATLAS_ENERGYPLUS")?;
-    let case = case_text();
+    let case = design_day_case();
     let started = Instant::now();
     let workspace = env::temp_dir().join(format!(
         "atlas-energyplus-{}-{}",
@@ -591,7 +787,7 @@ mod tests {
     /// The case must be schema-valid JSON with every face present and no placeholder text left.
     #[test]
     fn case_text_is_complete_json() -> Result<(), String> {
-        let text = case_text();
+        let text = design_day_case();
         assert!(
             !text.contains("placeholder"),
             "a template placeholder survived"
@@ -621,6 +817,77 @@ mod tests {
             .ok_or("the case has no convection coefficients")?;
         assert_eq!(convection.len(), 6);
         Ok(())
+    }
+
+    /// The closing line carries the outcome and the two error counts, and drops the elapsed time.
+    #[test]
+    fn summary_counts_come_from_the_closing_line() {
+        let (completed, warnings, severe) = parse_summary(
+            "EnergyPlus Completed Successfully-- 3 Warning; 1 Severe Errors; Elapsed Time=00:00:00.05\n",
+        );
+        assert!(completed);
+        assert_eq!((warnings, severe), (3, 1));
+        let (completed, warnings, severe) = parse_summary(
+            "EnergyPlus Terminated--Fatal Error Detected. 2 Warning; 4 Severe Errors; \
+             Elapsed Time=00:00:00.01",
+        );
+        assert!(!completed);
+        assert_eq!((warnings, severe), (2, 4));
+    }
+
+    /// A submitted case is run exactly as written, and its digest must not include the elapsed time
+    /// the simulator records: the same case has to hash the same twice.
+    #[test]
+    fn a_submitted_case_runs_and_hashes_the_same_twice() -> Result<(), String> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: energyplus is not installed in this environment");
+            return Ok(());
+        }
+        let case = design_day_case();
+        let first = run_case(&case, None, Duration::from_secs(180))?;
+        assert_eq!(first.exit_code, Some(0), "warnings: {}", first.warnings);
+        assert_eq!(first.severe_errors, 0);
+        assert!(
+            first.report_rows > 0,
+            "the case asks for an hourly CSV report, so rows must be reported"
+        );
+        assert!(
+            first
+                .artifacts
+                .iter()
+                .any(|artifact| artifact.name == "eplusout.end"),
+            "artifacts: {:?}",
+            first.artifacts
+        );
+        assert!(first.provenance_hash.starts_with("fnv1a64-"));
+
+        let second = run_case(&case, None, Duration::from_secs(180))?;
+        assert_eq!(
+            second.provenance_hash, first.provenance_hash,
+            "the digest must cover only run-stable data"
+        );
+        Ok(())
+    }
+
+    /// A case the simulator rejects is an error carrying the simulator's own line, not a run with
+    /// a zero result.
+    #[test]
+    fn a_case_energyplus_rejects_returns_its_own_error() -> Result<(), String> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: energyplus is not installed in this environment");
+            return Ok(());
+        }
+        let case = "{\"Version\": {\"Version 1\": {\"version_identifier\": \"26.2\"}},\\n                    \"Bogus:Object\": {\"Only\": {\"field\": 1}}}";
+        match run_case(case, None, Duration::from_secs(180)) {
+            Err(message) => {
+                assert!(message.contains("did not finish the case"), "{message}");
+                Ok(())
+            }
+            Ok(run) => Err(format!(
+                "expected a rejected case, got exit code {:?} with {} report rows",
+                run.exit_code, run.report_rows
+            )),
+        }
     }
 
     /// The results parser must find its columns by name and read the last row.
