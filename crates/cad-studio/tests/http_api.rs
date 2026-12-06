@@ -3758,6 +3758,134 @@ fn gmsh_health_reports_the_installed_binary_or_refuses() -> Result<(), Box<dyn s
 }
 
 #[test]
+fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, _path, handle) = fixture("job_templates", [40.0, 30.0, 10.0])?;
+    let addr = handle.addr();
+
+    // The Gmsh template is the model's own bounds, and the script it carries is one gmsh runs.
+    let gmsh = post(
+        addr,
+        "/api/engines/job-template",
+        r#"{"job_type":"gmsh_geo_mesh"}"#,
+    )?;
+    assert_eq!(gmsh.status, 200);
+    let gmsh = json(&gmsh)?;
+    assert_eq!(gmsh["engine_id"], "gmsh");
+    assert_eq!(gmsh["job_type"], "gmsh_geo_mesh");
+    assert_eq!(gmsh["source"], "active_document");
+    assert_eq!(gmsh["document"], "job_templates");
+    let geo = gmsh["parameters"]["geo"].as_str().ok_or("geo")?;
+    assert!(
+        geo.contains("Box(1) = {0, 0, 0, 40, 30, 10};"),
+        "the template must box the document's bounds: {geo}"
+    );
+    assert!(
+        gmsh["notes"]
+            .as_array()
+            .ok_or("notes")?
+            .iter()
+            .any(|note| note
+                .as_str()
+                .is_some_and(|note| note.contains("40 x 30 x 10"))),
+        "the note must say where the bounds came from: {}",
+        gmsh["notes"]
+    );
+    if atlas_engine_manager::gmsh::discover_executable().is_some() {
+        let request_body = serde_json::json!({
+            "engine_id": "gmsh",
+            "job_type": "gmsh_geo_mesh",
+            "parameters": { "geo": geo }
+        });
+        let meshed = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let body = String::from_utf8_lossy(&meshed.body).into_owned();
+        assert_eq!(meshed.status, 200, "{body}");
+        let meshed = json(&meshed)?;
+        assert_eq!(meshed["metrics"]["exit_code"], 0);
+        assert!(
+            meshed["metrics"]["tetrahedra"].as_u64().unwrap_or(0) > 0,
+            "a template must mesh: {}",
+            meshed["metrics"]
+        );
+    }
+
+    // OpenVSP's template spans the same bounds with an ellipsoid.
+    let vsp = post(
+        addr,
+        "/api/engines/job-template",
+        r#"{"job_type":"openvsp_script"}"#,
+    )?;
+    assert_eq!(vsp.status, 200);
+    let vsp = json(&vsp)?;
+    assert_eq!(vsp["source"], "active_document");
+    let script = vsp["parameters"]["script"].as_str().ok_or("script")?;
+    assert!(script.contains("void main()"), "{script}");
+    assert!(
+        script.contains("SetParmVal( eid, \"X_Len\", \"BBox\", 20 )"),
+        "a 40 mm span is a 20 mm semi-axis: {script}"
+    );
+    if atlas_engine_manager::openvsp::discover_executable().is_some() {
+        let request_body = serde_json::json!({
+            "engine_id": "openvsp",
+            "job_type": "openvsp_script",
+            "parameters": { "script": script }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let body = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{body}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["exit_code"], 0);
+        assert!(
+            run["metrics"]["artifacts"]
+                .as_array()
+                .is_some_and(|artifacts| artifacts
+                    .iter()
+                    .any(|artifact| artifact["name"] == "comp.csv")),
+            "the template must write its component results: {}",
+            run["metrics"]
+        );
+    }
+
+    // EnergyPlus has no CAD-to-zone mapping, so its form gets the benchmark case and says so.
+    let ep = post(
+        addr,
+        "/api/engines/job-template",
+        r#"{"job_type":"energyplus_case"}"#,
+    )?;
+    assert_eq!(ep.status, 200);
+    let ep = json(&ep)?;
+    assert_eq!(ep["source"], "adapter_case");
+    let case = ep["parameters"]["epjson"].as_str().ok_or("epjson")?;
+    let parsed: serde_json::Value = serde_json::from_str(case)?;
+    assert!(parsed.get("Zone").is_some(), "the case must define a zone");
+    assert!(
+        ep["notes"]
+            .as_array()
+            .ok_or("notes")?
+            .iter()
+            .any(|note| note
+                .as_str()
+                .is_some_and(|note| note.contains("does not translate a CAD solid"))),
+        "the note must not claim the case describes the model: {}",
+        ep["notes"]
+    );
+
+    // A job type with no document mapping is refused by name rather than given an invented input.
+    let unsupported = post(
+        addr,
+        "/api/engines/job-template",
+        r#"{"job_type":"spice_netlist"}"#,
+    )?;
+    assert_eq!(unsupported.status, 400);
+    let unsupported = json(&unsupported)?;
+    assert_eq!(unsupported["error"]["kind"], "bad_request");
+    let message = unsupported["error"]["message"].as_str().ok_or("message")?;
+    assert!(message.contains("spice_netlist"), "{message}");
+    assert!(message.contains("gmsh_geo_mesh"), "{message}");
+
+    Ok(())
+}
+
+#[test]
 fn gmsh_meshes_the_active_document() -> Result<(), Box<dyn std::error::Error>> {
     let (_dir, _path, handle) = fixture("mesh_document", [20.0, 20.0, 10.0])?;
     let response = post(handle.addr(), "/api/engines/mesh-document", "{}")?;

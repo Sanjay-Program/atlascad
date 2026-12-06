@@ -107,6 +107,25 @@ log (per-iteration timings) and EnergyPlus's `.end`/`.err` files (elapsed time a
 while the CalculiX
 `.sta`/`.cvg`/`spooles.out` bookkeeping is listed as an artifact but kept out of the digest.
 
+## Starter inputs for the active document
+
+`POST /api/engines/job-template` takes `{ "job_type" }` and answers with the parameter text a
+submission form should start from, plus where that text came from:
+
+| `job_type` | `source` | Parameter text |
+| --- | --- | --- |
+| `gmsh_geo_mesh` | `active_document` | a `.geo` script meshing a box over the model's axis-aligned bounds, e.g. `Box(1) = {0, 0, 0, 40, 30, 10};` for a 40 × 30 × 10 mm body |
+| `openvsp_script` | `active_document` | an AngelScript building an ellipsoid that spans the same bounds, centred on them, and writing `comp.csv` |
+| `energyplus_case` | `adapter_case` | the design-day case the EnergyPlus adapter is benchmarked with, because a B-rep body has no honest mapping to thermal surfaces |
+| anything else | — | `400 bad_request`, naming the job types that do have a template |
+
+The response also carries `notes` stating what the template is and is not (a box is only exact for
+a box; the EnergyPlus case does not describe the model). The studio's engine manager asks for the
+template when it opens a submission form and fills the parameters with it, leaving text the caller
+has already typed untouched; without a template the form keeps the adapter's tested example. Both
+geometry templates are executed by the HTTP test as submitted jobs, so a template the solver rejects
+would fail the suite.
+
 Adding an engine means implementing a process adapter that runs the real binary and parses its
 output, then verifying it against a closed-form or published reference. Registering a row in the
 engine list is not integration.

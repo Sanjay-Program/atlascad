@@ -43,6 +43,7 @@ pub mod rdkit;
 pub mod registry;
 pub mod su2;
 pub mod swmm;
+pub mod templates;
 pub mod versioning;
 
 pub mod prelude {

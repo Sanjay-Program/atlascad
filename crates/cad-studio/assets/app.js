@@ -8613,6 +8613,49 @@ ${gcodeSample}`;
 
   let activeJobComposer = null;
 
+  function jobComposerHint(contract) {
+    const names = contract.parameters
+      .map(p => (p.required ? p.name : `${p.name} (optional)`))
+      .join(" and ");
+    return `Job type '${contract.job_type}' runs the text in ${names}. The adapter's tested input is filled in; replace it with your own.`;
+  }
+
+  // Ask the server for a starter input built from the active document. Only the job types whose
+  // geometry maps onto the solver's own vocabulary have one, and the response says which those are;
+  // otherwise the form keeps the example it opened with.
+  async function fillEngineJobFromDocument(engineId, contract) {
+    let response;
+    try {
+      response = await fetch("/api/engines/job-template", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_type: contract.job_type })
+      });
+    } catch {
+      return;
+    }
+    if (!response.ok) return;
+    const data = await response.json().catch(() => null);
+    if (!data || !data.parameters || activeJobComposer?.engineId !== engineId) return;
+    for (const parameter of contract.parameters) {
+      const field = byId(`engineJobField_${parameter.name}`);
+      const text = data.parameters[parameter.name];
+      if (!field || typeof text !== "string") continue;
+      // Text the caller has already typed wins over a template that arrives late.
+      if (field.value !== (field.dataset.startingText ?? "")) continue;
+      field.value = text;
+      field.dataset.startingText = text;
+    }
+    const hint = byId("engineJobComposerHint");
+    if (hint) {
+      const source = data.source === "active_document"
+        ? `Starter input built from the active document '${data.document}'.`
+        : "This job type has no CAD mapping, so the form holds the input the adapter is benchmarked with.";
+      const notes = Array.isArray(data.notes) ? data.notes.join(" ") : "";
+      hint.textContent = `${jobComposerHint(contract)} ${source} ${notes}`.trim();
+    }
+  }
+
   function closeEngineJobComposer() {
     activeJobComposer = null;
     const panel = byId("engineJobComposer");
@@ -8631,12 +8674,7 @@ ${gcodeSample}`;
     const title = byId("engineJobComposerTitle");
     if (title) title.textContent = `Submit ${contract.job_type} to ${engineId}`;
     const hint = byId("engineJobComposerHint");
-    if (hint) {
-      const names = contract.parameters
-        .map(p => (p.required ? p.name : `${p.name} (optional)`))
-        .join(" and ");
-      hint.textContent = `Job type '${contract.job_type}' runs the text in ${names}. The example is the input the adapter is tested with; replace it with your own.`;
-    }
+    if (hint) hint.textContent = jobComposerHint(contract);
     const fields = byId("engineJobComposerFields");
     if (fields) {
       fields.innerHTML = "";
@@ -8652,12 +8690,14 @@ ${gcodeSample}`;
         textarea.dataset.parameter = parameter.name;
         textarea.spellcheck = false;
         textarea.value = samples[parameter.name] || "";
+        textarea.dataset.startingText = textarea.value;
         wrapper.append(label, textarea);
         fields.appendChild(wrapper);
       }
     }
     panel.hidden = false;
     fields?.querySelector("textarea")?.focus();
+    void fillEngineJobFromDocument(engineId, contract);
   }
 
   function submitEngineJobComposer() {

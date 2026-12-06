@@ -2943,6 +2943,76 @@ impl StudioState {
         }))
     }
 
+    /// The starter input for a job type, built from the active document where the job type maps
+    /// geometry.
+    ///
+    /// The submission form starts from the adapter's own example, which knows nothing about the
+    /// model. For Gmsh and OpenVSP the document's bounds do map onto the solver's vocabulary, so
+    /// this returns a script that spans the model and says in its own comment what it is; EnergyPlus
+    /// has no CAD-to-thermal-zone mapping, so it returns the benchmark case labelled `adapter_case`.
+    /// A job type with no mapping is refused rather than given an invented input.
+    fn job_template(&mut self, job_type: &str) -> Result<serde_json::Value, StudioError> {
+        let geometry_job = matches!(
+            job_type,
+            atlas_engine_manager::execution::GMSH_JOB_TYPE
+                | atlas_engine_manager::execution::OPENVSP_JOB_TYPE
+        );
+        let bounds = if geometry_job {
+            Some(self.document_bounds()?)
+        } else {
+            None
+        };
+        let template =
+            atlas_engine_manager::templates::template(job_type, &self.project.name, bounds)
+                .map_err(|error| StudioError::BadRequest(error.to_string()))?;
+        let parameters: serde_json::Map<String, serde_json::Value> = template
+            .parameters
+            .iter()
+            .map(|parameter| {
+                (
+                    parameter.name.to_string(),
+                    serde_json::Value::String(parameter.text.clone()),
+                )
+            })
+            .collect();
+        Ok(serde_json::json!({
+            "engine_id": template.engine_id,
+            "job_type": template.job_type,
+            "document": self.project.name,
+            "source": template.source,
+            "parameters": parameters,
+            "notes": template.notes,
+        }))
+    }
+
+    /// Bounds of the built model, the geometry a starter input is built over.
+    fn document_bounds(&mut self) -> Result<atlas_engine_manager::templates::Bounds, StudioError> {
+        if self.project.features().is_empty() && self.project.imports().is_empty() {
+            return Err(StudioError::BadRequest(
+                "this project has no solid to take bounds from".into(),
+            ));
+        }
+        let build = self
+            .project
+            .build_with_cache(&mut self.kernel, &mut self.cache)?;
+        if let Some(failure) = build.failed {
+            return Err(StudioError::BadRequest(format!(
+                "feature {} cannot be rebuilt, so the template would not match the model: {}",
+                failure.id, failure.message
+            )));
+        }
+        let mesh = build.mesh.ok_or_else(|| {
+            StudioError::BadRequest("this project has no solid to take bounds from".into())
+        })?;
+        let bb = mesh.bounding_box().ok_or_else(|| {
+            StudioError::BadRequest("this project has no solid to take bounds from".into())
+        })?;
+        Ok(atlas_engine_manager::templates::Bounds {
+            min: bb.min,
+            max: bb.max,
+        })
+    }
+
     fn step(&mut self) -> Result<(Vec<u8>, String), StudioError> {
         if self.project.features().is_empty() && self.project.imports().is_empty() {
             return Err(StudioError::BadRequest(
@@ -16058,6 +16128,13 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
             }
             Err(error) => error_response(&error),
         },
+        "/api/engines/job-template" => match parse_body::<JobTemplateRequest>(request) {
+            Ok(body) => match with_state(state, |state| state.job_template(&body.job_type)) {
+                Ok(payload) => json_response(200, payload),
+                Err(error) => error_response(&error),
+            },
+            Err(error) => error_response(&error),
+        },
         "/api/engines/mesh-document" => match parse_body_or_default::<MeshDocumentRequest>(request)
         {
             Ok(body) => {
@@ -20249,6 +20326,13 @@ pub fn default_project(name: &str, size: [f64; 3]) -> Result<Project, StudioErro
 #[serde(deny_unknown_fields)]
 struct EngineHealthRequest {
     engine_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JobTemplateRequest {
+    /// The job type the caller's submission form is for.
+    job_type: String,
 }
 
 #[derive(Debug, Default, Deserialize)]

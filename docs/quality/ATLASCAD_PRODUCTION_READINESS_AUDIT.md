@@ -111,10 +111,16 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
   `energyplus` and `openvsp`, and opens a submission form holding the input the adapter's tests
   run, so a studio action submits a job the server actually executes and the console prints the
   solver's own log, warnings and digest. Run actions on the other eighteen engines are disabled and
-  name the reason; a request that bypasses the UI still receives `501`. The form is not yet
-  pre-filled from the active document — the caller edits the example text rather than the studio
-  exporting the model into the deck — and the EnergyPlus form starts empty because a case is too
-  large to ship as an example.
+  name the reason; a request that bypasses the UI still receives `501`. The form is filled from
+  `POST /api/engines/job-template`, which builds a starter input from the active document where the
+  job type maps geometry: a Gmsh `.geo` box over the model's axis-aligned bounds and an OpenVSP
+  ellipsoid spanning the same bounds, both labelled `source: active_document` and both executed as
+  submitted jobs by `job_templates_come_from_the_active_document`; EnergyPlus returns its design-day
+  benchmark case labelled `source: adapter_case`, with a note saying it does not describe the model,
+  so that form no longer starts empty. ngspice, CalculiX and SU2 have no honest document mapping
+  (a circuit, a finite-element deck and a CFD configuration are not derivable from a solid), so they
+  keep the adapter's tested example and the endpoint refuses their job types by name. Text the
+  caller has already typed is never overwritten by a template that arrives late.
 
 ### PR-002 (P1) — Workflows auto-approved sensitive actions by default
 
@@ -175,7 +181,7 @@ Status vocabulary: **verified** (exercised by a test or the live server in this 
 
 | Domain | Status | Evidence / limit |
 | --- | --- | --- |
-| Parametric solid modelling: sketch profiles, extrude (new/join/cut), revolve, planes, undo/redo, rebuild cache | **verified** | 54 HTTP tests, 1,206 full-check assertions; analytic volumes |
+| Parametric solid modelling: sketch profiles, extrude (new/join/cut), revolve, planes, undo/redo, rebuild cache | **verified** | 58 HTTP tests, 1,206 full-check assertions; analytic volumes |
 | 2D drafting: entities, layers, blocks, arrays, trim/extend, constraints, DXF in/out, PDF sheet | **verified** | `cad-drafting` unit + HTTP tests; `pdftotext` extraction |
 | Interchange: STEP AP214 read/write, binary STL, 3MF, glTF, DXF, USD/EDL/FCPXML/LUT export | **verified for written bytes; not round-tripped in a third-party application** | `cad-io` and `atlas-interchange` tests; no external app was driven |
 | CAE: linear static FEA, modal, thermal, plus ~140 analytical engineering models | **verified analytically** | 213 simulation-core tests; cantilever/analytic comparisons. Not a general FEM suite and not independently benchmarked |
