@@ -35,7 +35,7 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 | `dwsim` | Process flowsheet | **BENCHMARK ADAPTER** (`atlas-engine-manager::dwsim`, through `Automation3` on the .NET runtime) | Refuses (`501`) | Real DWSIM 9.0.5 flowsheet built through `Automation3` on .NET 8.0.34: pure water at 120 °C and 1 atm solves to 2716.4707 kJ/kg against the IAPWS-IF97 table 2716.6 kJ/kg (0.0048 %), and the 20 °C liquid state to 84.013 against 83.9 kJ/kg (0.13 %) |
 | `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::rdkit`, `execution`) | `rdkit_smiles` parses the submitted molecule | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses; a submitted `CCO` returns C2H6O and 46.0418647 Da, and a string RDKit cannot parse returns `422` with its own parser message |
 | `openvsp` | Aerospace design | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::openvsp`, through `vspscript`) | `openvsp_script` runs the submitted AngelScript | Real OpenVSP 3.57.1 sphere of radius 1 m as a three-equal-length ellipsoid, tessellated 128 × 128: wetted area 12.5650 m² against 4πr² = 12.5664 m² (0.011 %), volume 4.18766 m³ against 4/3πr³ = 4.18879 m³ (0.027 %). A submitted script that builds the ellipsoid and writes `comp.csv` runs in 50 ms and returns the interpreter's exit code and the file it wrote; a script that does not compile returns `422` with OpenVSP's own `ERR` line |
-| `jsbsim` | Flight dynamics | **BENCHMARK ADAPTER** (`atlas-engine-manager::jsbsim`, through the Python bindings) | Refuses (`501`) | Real JSBSim 1.3.3 standard atmosphere at seven altitudes against the 1976 ISA closed form: 0.47 % worst (pressure and density), 0.057 % temperature; no trim result is claimed because its trim solver rejects the bundled models |
+| `jsbsim` | Flight dynamics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::jsbsim`, `execution`, through the Python bindings) | `jsbsim_aircraft` loads and integrates the submitted aircraft | Real JSBSim 1.3.3 standard atmosphere at seven altitudes against the 1976 ISA closed form: 0.47 % worst (pressure and density), 0.057 % temperature; no trim result is claimed because its trim solver rejects the bundled models. An aircraft submitted as its `<fdm_config>` file is written to `aircraft/<name>/<name>.xml`, loaded by name and integrated for one simulated second from 1,000 ft at rest in 101 ms: the checked-in 2,000 lb model with no lift and no drag falls 16.3105 ft against ½ g t² = 16.3563 ft (0.28 %) and reaches 32.3518 ft/s against g t = 32.4421 ft/s (0.28 %) in 121 steps of 1/120 s, digest `fnv1a64-912018ace948786a` stable across runs; text that is not an aircraft and a model without a usable name are refused `400`, and a configuration JSBSim rejects returns `422` |
 | `mujoco` | Robotics dynamics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::mujoco`, `execution`) | `mujoco_model` steps the submitted MJCF model | Real MuJoCo 4.0.1 free fall: 5.094950949999747 m vs `z₀ − ½ g t²` 5.095 m (9.6e-4 %). A submitted MJCF model is compiled, reset and stepped for one simulated second at its own timestep (capped at 200,000 steps); the free-fall model returns the same 5.095 m in its `qpos`, and a model the compiler rejects returns `422` |
 | `epanet` | Water hydraulics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::epanet`, through WNTR, `execution`) | `epanet_inp` runs the submitted `.inp` network | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %); the submitted `.inp` of the same network solves to 97.1062 m (0.001 %) and a network with no source returns `422` |
 | `swmm` | Stormwater | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::swmm`, through PySWMM, `execution`) | `swmm_inp` routes the submitted `.inp` model | Real EPA SWMM 5.2.4 (PySWMM 2.0.1) conduit run: steady depth 0.21197301723800868 m vs Manning normal depth 0.211986104203291 m (6.2e-3 %), flow 0.09999999999999978 m³/s vs the 0.1 m³/s inflow; the submitted `.inp` of the same conduit routes to the same depth within 5 % and reports the engine's own 5.2.4 version |
@@ -59,9 +59,9 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
   (a submitted `openfoam_case`), `mujoco` (a submitted `mujoco_model`), `cantera` (a submitted
   `cantera_mixture`), `kicad` (a submitted `kicad_pcb` board), `ifcopenshell` (a submitted
   `ifc_file` model), `opendss` (a submitted `opendss_circuit` script) and `modflow` (a submitted
-  `modflow_model` file set); for the other four engines
-  it refuses with `501` and names the job types that engine supports, rather than returning a
-  benchmark dressed as a job.
+  `modflow_model` file set) and `jsbsim` (a submitted `jsbsim_aircraft`); for the other three
+  engines it refuses with `501` and names the job types that engine supports, rather than
+  returning a benchmark dressed as a job.
 
 ## Job execution contract
 
@@ -82,7 +82,7 @@ build a valid submission without guessing, and the studio's engine manager uses 
 | The solver is installed but failed to start, exceeded its timeout, or could not be read | `422` | `status: failed`, `error.kind: solver_failed`, the process error |
 | No installed solver | `501` | `unavailable`, message names the missing binary and says `no solver was run` |
 
-Seventeen engines answer today, six through a batch entry point that takes program text and eleven
+Eighteen engines answer today, six through a batch entry point that takes program text and twelve
 through their own data format:
 
 | Engine | `job_type` | Parameter | What runs |
@@ -104,6 +104,7 @@ through their own data format:
 | `ifcopenshell` | `ifc_file` | `parameters.model` | `ifcopenshell.file.from_string` on the submitted STEP file, then `ifcopenshell.geom` over its products |
 | `opendss` | `opendss_circuit` | `parameters.circuit` | OpenDSS compiles the submitted `.dss` script and solves the circuit it defines |
 | `modflow` | `modflow_model` | `parameters.model` | `mf6` runs the submitted file set, then its listing and head files are read back |
+| `jsbsim` | `jsbsim_aircraft` | `parameters.aircraft` | JSBSim loads the submitted aircraft by name and integrates it for one simulated second |
 
 Each deck and case is capped at 256 KiB, an SU2 mesh at 4 MiB and a weather file at 4 MiB; each is
 written to a private work directory, and run with a timeout clamped to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
@@ -154,6 +155,7 @@ submission form should start from, plus where that text came from:
 | `ifc_file` | `adapter_case` | the IFC4 wall the IfcOpenShell adapter is benchmarked with |
 | `opendss_circuit` | `adapter_case` | the feeder the OpenDSS adapter is benchmarked with, written as `.dss` commands |
 | `modflow_model` | `adapter_case` | the confined-aquifer file set the MODFLOW 6 adapter is benchmarked with, nine files `mf6` reads unchanged |
+| `jsbsim_aircraft` | `adapter_case` | the aircraft the JSBSim adapter is checked with: 2,000 lb, no lift and no drag, so one simulated second from rest must drop by ½ g t² |
 | anything else | — | `400 bad_request`, naming the job types that do have a template |
 
 The response also carries `notes` stating what the template is and is not (a box is only exact for

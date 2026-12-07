@@ -22,11 +22,11 @@
 
 use crate::execution::{
     CANTERA_JOB_TYPE, ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, IFC_JOB_TYPE,
-    KICAD_JOB_TYPE, MODFLOW_JOB_TYPE, MUJOCO_JOB_TYPE, OPENDSS_JOB_TYPE, OPENFOAM_JOB_TYPE,
-    OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
+    JSBSIM_JOB_TYPE, KICAD_JOB_TYPE, MODFLOW_JOB_TYPE, MUJOCO_JOB_TYPE, OPENDSS_JOB_TYPE,
+    OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
 };
 use crate::{
-    cantera, energyplus, epanet, ifcopenshell, kicad, modflow, mujoco, opendss, openfoam,
+    cantera, energyplus, epanet, ifcopenshell, jsbsim, kicad, modflow, mujoco, opendss, openfoam,
     pandapower, rdkit, swmm,
 };
 use serde::Serialize;
@@ -46,6 +46,7 @@ const SUPPORTED_TEMPLATES: &[&str] = &[
     KICAD_JOB_TYPE,
     IFC_JOB_TYPE,
     MODFLOW_JOB_TYPE,
+    JSBSIM_JOB_TYPE,
     OPENDSS_JOB_TYPE,
 ];
 
@@ -163,6 +164,7 @@ pub fn template(
         IFC_JOB_TYPE => Ok(ifc_model()),
         OPENDSS_JOB_TYPE => Ok(opendss_circuit()),
         MODFLOW_JOB_TYPE => Ok(modflow_model()),
+        JSBSIM_JOB_TYPE => Ok(jsbsim_aircraft()),
         other => Err(TemplateError::Unsupported(other.to_string())),
     }
 }
@@ -496,6 +498,28 @@ pub fn ifc_model() -> Template {
     }
 }
 
+/// The aircraft the JSBSim adapter is verified with: a mass with no lift and no drag.
+#[must_use]
+pub fn jsbsim_aircraft() -> Template {
+    Template {
+        engine_id: "jsbsim",
+        job_type: JSBSIM_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "aircraft",
+            text: jsbsim::example_aircraft().to_string(),
+        }],
+        notes: vec![
+            "This is the aircraft the JSBSim adapter is checked with: 2,000 lb with no lift and no \
+             drag, which one simulated second from rest must drop by ½ g t²."
+                .to_string(),
+            "A CAD solid has no mass, surfaces or engines, so the file is a verified starting \
+             point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
 /// The model the MODFLOW 6 adapter solves, as the files the solver reads.
 #[must_use]
 pub fn modflow_model() -> Template {
@@ -673,6 +697,7 @@ mod tests {
             (IFC_JOB_TYPE, "ifcopenshell", "model"),
             (OPENDSS_JOB_TYPE, "opendss", "circuit"),
             (MODFLOW_JOB_TYPE, "modflow", "model"),
+            (JSBSIM_JOB_TYPE, "jsbsim", "aircraft"),
         ] {
             let template = template(job_type, "studio", None).map_err(|_| "template")?;
             assert_eq!(template.engine_id, engine_id, "{job_type}");

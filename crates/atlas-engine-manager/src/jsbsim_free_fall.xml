@@ -1,0 +1,61 @@
+<?xml version="1.0"?>
+<!-- A mass with no lift and no drag: the aircraft JSBSim must integrate as a point mass, so its
+     fall over one simulated second is 1/2 g t^2 and its speed is g t. Every value is in the units
+     the units attribute names, because JSBSim converts them itself. -->
+<fdm_config name="atlas-free-fall" version="2.0" release="ALPHA">
+  <metrics>
+    <wingarea unit="FT2"> 174 </wingarea>
+    <wingspan unit="FT"> 35.8 </wingspan>
+    <chord unit="FT"> 4.9 </chord>
+    <htailarea unit="FT2"> 20 </htailarea>
+    <htailarm unit="FT"> 16 </htailarm>
+    <vtailarea unit="FT2"> 10 </vtailarea>
+    <vtailarm unit="FT"> 16 </vtailarm>
+    <location name="AERORP" unit="IN"><x> 40 </x><y> 0 </y><z> 0 </z></location>
+    <location name="EYEPOINT" unit="IN"><x> 0 </x><y> 0 </y><z> 0 </z></location>
+    <location name="VRP" unit="IN"><x> 0 </x><y> 0 </y><z> 0 </z></location>
+  </metrics>
+  <mass_balance>
+    <ixx unit="SLUG*FT2"> 1000 </ixx>
+    <iyy unit="SLUG*FT2"> 2000 </iyy>
+    <izz unit="SLUG*FT2"> 2500 </izz>
+    <emptywt unit="LBS"> 2000 </emptywt>
+    <location name="CG" unit="IN"><x> 40 </x><y> 0 </y><z> 0 </z></location>
+  </mass_balance>
+  <ground_reactions>
+    <contact type="BOGEY" name="NOSE">
+      <location unit="IN"><x> 30 </x><y> 0 </y><z> -60 </z></location>
+      <static_friction> 0.8 </static_friction>
+      <dynamic_friction> 0.6 </dynamic_friction>
+      <rolling_friction> 0.02 </rolling_friction>
+      <spring_coeff unit="LBS/FT"> 2000 </spring_coeff>
+      <damping_coeff unit="LBS/FT/SEC"> 100 </damping_coeff>
+      <max_steer unit="DEG"> 0 </max_steer>
+      <brake_group> NONE </brake_group>
+      <retractable>0</retractable>
+    </contact>
+  </ground_reactions>
+  <propulsion/>
+  <aerodynamics>
+    <axis name="DRAG">
+      <function name="aero/coefficient/CD">
+        <description>no drag</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <value>0.000</value>
+        </product>
+      </function>
+    </axis>
+    <axis name="LIFT">
+      <function name="aero/coefficient/CL">
+        <description>no lift</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <value>0.000</value>
+        </product>
+      </function>
+    </axis>
+  </aerodynamics>
+</fdm_config>

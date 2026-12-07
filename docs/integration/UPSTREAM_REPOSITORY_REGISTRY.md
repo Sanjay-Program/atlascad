@@ -35,7 +35,7 @@
 | **dwsim** | `https://github.com/DanWBR/dwsim` | `v9.0.5` | C# / .NET | GPL-3.0 | .NET automation assembly | **Benchmark adapter** (`Automation3`) |
 | **rdkit** | `https://github.com/rdkit/rdkit` | `Release_2024_03_1` | C++ | BSD-3-Clause | C++ library / Python adapter | **BENCHMARK ADAPTER** |
 | **openvsp** | `https://github.com/OpenVSP/OpenVSP` | `3.57.1` | C++ | NASA Open Source 1.3 | CLI / `vspscript` generator | **BENCHMARK ADAPTER + job execution** (sphere area and volume; `openvsp_script`) |
-| **jsbsim** | `https://github.com/JSBSim-Team/jsbsim` | `v1.2.0` | C++ | LGPL-2.1 | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
+| **jsbsim** | `https://github.com/JSBSim-Team/jsbsim` | `v1.2.0` | C++ | LGPL-2.1 | C++ bridge / CLI worker | **BENCHMARK ADAPTER + job execution** (`jsbsim_aircraft`) |
 | **mujoco** | `https://github.com/google-deepmind/mujoco` | `3.1.5` | C | Apache-2.0 | C API / Native wrapper | **BENCHMARK ADAPTER + job execution** (`mujoco_model`) |
 | **epanet** | `https://github.com/USEPA/EPANET` | `v2.2.0` | C | Public Domain / CC0 | C API (`libepanet2`) / CLI | **BENCHMARK ADAPTER** |
 | **swmm** | `https://github.com/USEPA/Stormwater-Management-Model` | `v5.2.4` | C | Public Domain / CC0 | C API / CLI runner | **BENCHMARK ADAPTER** |

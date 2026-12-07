@@ -79,6 +79,226 @@ pub struct JsbsimBenchmark {
     pub provenance_hash: String,
 }
 
+/// Simulated time a submitted aircraft is integrated for, in seconds.
+pub const JOB_SECONDS: f64 = 1.0;
+/// Altitude a submitted aircraft starts at, in feet: high enough that its gear never touches the
+/// ground during the run.
+pub const JOB_ALTITUDE_FT: f64 = 1_000.0;
+/// Standard gravity JSBSim uses, in ft/s² (9.80665 m/s² over 0.3048 m/ft).
+pub const GRAVITY_FT_S2: f64 = 9.806_65 / FEET_PER_METRE;
+
+/// Verified result of one submitted aircraft.
+#[derive(Debug, Clone, Serialize)]
+pub struct JsbsimJob {
+    /// JSBSim Python package version, and the version the engine itself reports.
+    pub solver_version: String,
+    pub engine_version: String,
+    /// The aircraft name the model declares, which is the directory JSBSim loads it from.
+    pub aircraft: String,
+    pub aircraft_bytes: usize,
+    /// The model's own integration step, in seconds.
+    pub delta_t_s: f64,
+    pub simulated_seconds: f64,
+    pub steps: u64,
+    pub initial_altitude_ft: f64,
+    /// State at the end of the run.
+    pub final_altitude_ft: f64,
+    pub velocities_fps: [f64; 3],
+    pub attitude_deg: [f64; 3],
+    pub mach: f64,
+    /// The fall and the speed a point mass released from rest would reach in `simulated_seconds`.
+    pub free_fall_drop_ft: f64,
+    pub free_fall_speed_fps: f64,
+    /// How far the run's own fall and speed are from that, in percent of the reference.
+    pub fall_error_percent: f64,
+    pub speed_error_percent: f64,
+    pub log: String,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted aircraft and the solver's stdout.
+    pub provenance_hash: String,
+}
+
+/// The aircraft the benchmark and the job template use: a mass with no lift and no drag.
+#[must_use]
+pub fn example_aircraft() -> &'static str {
+    include_str!("jsbsim_free_fall.xml")
+}
+
+/// Whether `text` is an aircraft configuration file JSBSim can load.
+#[must_use]
+pub fn is_aircraft(text: &str) -> bool {
+    text.contains("<fdm_config") && text.contains("</fdm_config>")
+}
+
+/// The `name` attribute of the submitted model's `<fdm_config>` element.
+///
+/// JSBSim loads an aircraft by name from `aircraft/<name>/<name>.xml`, so the name has to be a
+/// plain file-name component before anything is written.
+#[must_use]
+pub fn aircraft_name(text: &str) -> Option<String> {
+    let start = text.find("<fdm_config")?;
+    let end = text[start..].find('>')? + start;
+    let opening = &text[start..end];
+    let name_start = opening.find("name=")? + "name=".len();
+    let quote = opening[name_start..].chars().next()?;
+    let rest = &opening[name_start + quote.len_utf8()..];
+    let name = &rest[..rest.find(quote)?];
+    if name.is_empty()
+        || !name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+    {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+/// Load a submitted aircraft, integrate it for [`JOB_SECONDS`] and report where it ended up.
+pub fn run_aircraft(text: &str, timeout: Duration) -> Result<JsbsimJob, String> {
+    let (_, version) = available().ok_or(
+        "jsbsim is not importable: set ATLAS_PYTHON to an interpreter with jsbsim installed",
+    )?;
+    let name = aircraft_name(text).ok_or_else(|| {
+        "the submitted model declares no usable `name` on its <fdm_config> element: JSBSim loads \
+         an aircraft by name"
+            .to_string()
+    })?;
+    let path = format!("aircraft/{name}/{name}.xml");
+    let files = vec![(path, text.to_string())];
+    let started = Instant::now();
+    let (result, stdout) = python::run_json_with_files(job_script(), &files, timeout)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    if !python::boolean(&result, "loaded")? {
+        return Err(format!(
+            "JSBSim could not load the submitted aircraft `{name}`: {}",
+            result
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("the engine gave no reason")
+        ));
+    }
+    let numbers = |key: &str| -> Result<Vec<f64>, String> {
+        result
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| format!("the solver output has no {key}"))?
+            .iter()
+            .map(|value| {
+                value
+                    .as_f64()
+                    .ok_or_else(|| format!("the solver output's {key} holds a non-number"))
+            })
+            .collect()
+    };
+    let velocities = numbers("velocities_fps")?;
+    let attitude = numbers("attitude_deg")?;
+    if velocities.len() != 3 || attitude.len() != 3 {
+        return Err("the solver reported an incomplete state".to_string());
+    }
+    let simulated_seconds = python::number(&result, "simulated_seconds")?;
+    let free_fall_drop_ft = 0.5 * GRAVITY_FT_S2 * simulated_seconds * simulated_seconds;
+    let free_fall_speed_fps = GRAVITY_FT_S2 * simulated_seconds;
+    let final_altitude_ft = python::number(&result, "final_altitude_ft")?;
+    let fall = (JOB_ALTITUDE_FT - final_altitude_ft).abs();
+    let speed = velocities[2].abs();
+
+    Ok(JsbsimJob {
+        solver_version: version,
+        engine_version: result
+            .get("engine_version")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("the solver output has no engine_version")?
+            .to_string(),
+        aircraft: name,
+        aircraft_bytes: text.len(),
+        delta_t_s: python::number(&result, "delta_t_s")?,
+        simulated_seconds,
+        steps: python::number(&result, "steps")? as u64,
+        initial_altitude_ft: JOB_ALTITUDE_FT,
+        final_altitude_ft,
+        velocities_fps: [velocities[0], velocities[1], velocities[2]],
+        attitude_deg: [attitude[0], attitude[1], attitude[2]],
+        mach: python::number(&result, "mach")?,
+        free_fall_drop_ft,
+        free_fall_speed_fps,
+        fall_error_percent: (fall - free_fall_drop_ft).abs() / free_fall_drop_ft * 100.0,
+        speed_error_percent: (speed - free_fall_speed_fps).abs() / free_fall_speed_fps * 100.0,
+        log: stdout.clone(),
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&[text.as_bytes(), stdout.as_bytes()]),
+    })
+}
+
+/// Load the submitted aircraft from the scratch directory and step it for one simulated second.
+fn job_script() -> &'static str {
+    r#"import json
+import os
+import sys
+
+import jsbsim
+
+root = os.environ["ATLAS_JOB_INPUT"]
+execution = jsbsim.FGFDMExec(root)
+execution.set_debug_level(0)
+execution.set_output_path(root)
+name = os.path.basename(sorted(os.listdir(os.path.join(root, "aircraft")))[0])
+try:
+    loaded = bool(execution.load_model(name))
+except Exception as error:  # noqa: BLE001 - the reason is the result
+    print(json.dumps({
+        "loaded": False,
+        "error": str(error).strip(),
+        "engine_version": execution.get_version(),
+    }))
+    raise SystemExit(0)
+
+if not loaded:
+    print(json.dumps({
+        "loaded": False,
+        "error": "the engine rejected the configuration file",
+        "engine_version": execution.get_version(),
+    }))
+    raise SystemExit(0)
+
+execution.set_property_value("ic/h-sl-ft", 1000.0)
+execution.set_property_value("ic/vc-kts", 0.0)
+if not execution.run_ic():
+    print(json.dumps({
+        "loaded": False,
+        "error": "the engine could not trim the submitted model at rest",
+        "engine_version": execution.get_version(),
+    }))
+    raise SystemExit(0)
+
+steps = 0
+while execution.get_property_value("simulation/sim-time-sec") < 1.0 and steps < 200000:
+    execution.run()
+    steps += 1
+
+state = {
+    "loaded": True,
+    "engine_version": execution.get_version(),
+    "delta_t_s": float(execution.get_delta_t()),
+    "simulated_seconds": float(execution.get_property_value("simulation/sim-time-sec")),
+    "steps": steps,
+    "final_altitude_ft": float(execution.get_property_value("position/h-sl-ft")),
+    "velocities_fps": [
+        float(execution.get_property_value("velocities/u-fps")),
+        float(execution.get_property_value("velocities/v-fps")),
+        float(execution.get_property_value("velocities/w-fps")),
+    ],
+    "attitude_deg": [
+        float(execution.get_property_value("attitude/roll-deg")),
+        float(execution.get_property_value("attitude/pitch-deg")),
+        float(execution.get_property_value("attitude/heading-true-deg")),
+    ],
+    "mach": float(execution.get_property_value("velocities/mach")),
+}
+print(json.dumps(state))
+"#
+}
+
 /// The interpreter and the JSBSim version, when the module is importable.
 #[must_use]
 pub fn available() -> Option<(PathBuf, String)> {
@@ -317,6 +537,54 @@ mod tests {
         );
         assert_eq!(result.model, "c172x");
         assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_aircraft_is_an_fdm_config_with_a_usable_name() {
+        assert!(is_aircraft(example_aircraft()));
+        assert_eq!(
+            aircraft_name(example_aircraft()).as_deref(),
+            Some("atlas-free-fall")
+        );
+        assert!(!is_aircraft("<aircraft/>"));
+        // A name is a file-name component, never a path.
+        assert_eq!(
+            aircraft_name(r#"<fdm_config name="../escape" version="2.0">"#),
+            None
+        );
+        assert_eq!(aircraft_name(r#"<fdm_config version="2.0">"#), None);
+    }
+
+    /// The checked-in aircraft has no lift and no drag, so JSBSim must integrate it as a point mass:
+    /// one simulated second of free fall from rest.
+    #[test]
+    fn a_submitted_aircraft_falls_like_a_point_mass() -> Result<(), Box<dyn std::error::Error>> {
+        if available().is_none() {
+            eprintln!("SKIP: jsbsim is not importable in this environment");
+            return Ok(());
+        }
+        let job = run_aircraft(example_aircraft(), Duration::from_secs(120))
+            .map_err(std::io::Error::other)?;
+        assert_eq!(job.aircraft, "atlas-free-fall");
+        assert!(job.steps > 100, "{} steps", job.steps);
+        assert!((job.simulated_seconds - JOB_SECONDS).abs() < 0.02);
+        // JSBSim's own integration leaves a sub-percent gap with the continuous solution.
+        assert!(
+            job.fall_error_percent < 1.0,
+            "aircraft fell {} ft, free fall is {} ft ({:.3}% apart)",
+            JOB_ALTITUDE_FT - job.final_altitude_ft,
+            job.free_fall_drop_ft,
+            job.fall_error_percent
+        );
+        assert!(
+            job.speed_error_percent < 1.0,
+            "aircraft reached {} ft/s, free fall is {} ft/s ({:.3}% apart)",
+            job.velocities_fps[2],
+            job.free_fall_speed_fps,
+            job.speed_error_percent
+        );
+        assert!(job.provenance_hash.starts_with("fnv1a64-"));
         Ok(())
     }
 }

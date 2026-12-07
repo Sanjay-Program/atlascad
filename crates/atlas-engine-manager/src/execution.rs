@@ -26,8 +26,8 @@
 //! never with a synthesized result.
 
 use crate::{
-    calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, kicad, modflow, mujoco, ngspice,
-    opendss, openfoam, openvsp, pandapower, rdkit, su2, swmm,
+    calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, jsbsim, kicad, modflow, mujoco,
+    ngspice, opendss, openfoam, openvsp, pandapower, rdkit, su2, swmm,
 };
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
@@ -68,6 +68,8 @@ pub const IFC_JOB_TYPE: &str = "ifc_file";
 pub const OPENDSS_JOB_TYPE: &str = "opendss_circuit";
 /// Job type that submits a MODFLOW 6 model as files and runs it.
 pub const MODFLOW_JOB_TYPE: &str = "modflow_model";
+/// Job type that submits a JSBSim aircraft and integrates it.
+pub const JSBSIM_JOB_TYPE: &str = "jsbsim_aircraft";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -214,6 +216,11 @@ const MODFLOW_MODEL_PARAMETER: &[JobParameter] = &[JobParameter {
     label: "A MODFLOW 6 model as JSON: relative file path to file text, including `mfsim.nam`",
     required: true,
 }];
+const JSBSIM_AIRCRAFT_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "aircraft",
+    label: "A JSBSim aircraft configuration file (`<fdm_config name=\"…\">`)",
+    required: true,
+}];
 
 /// The job an engine's adapter accepts, `None` when it has no job adapter.
 #[must_use]
@@ -287,6 +294,10 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: MODFLOW_JOB_TYPE,
             parameters: MODFLOW_MODEL_PARAMETER,
         }),
+        "jsbsim" => Some(JobContract {
+            job_type: JSBSIM_JOB_TYPE,
+            parameters: JSBSIM_AIRCRAFT_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -312,6 +323,7 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "ifcopenshell" => &[IFC_JOB_TYPE],
         "opendss" => &[OPENDSS_JOB_TYPE],
         "modflow" => &[MODFLOW_JOB_TYPE],
+        "jsbsim" => &[JSBSIM_JOB_TYPE],
         _ => &[],
     }
 }
@@ -340,6 +352,7 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "ifcopenshell" => execute_ifcopenshell(req),
         "opendss" => execute_opendss(req),
         "modflow" => execute_modflow(req),
+        "jsbsim" => execute_jsbsim(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -1209,6 +1222,8 @@ pub const MAX_CASE_BYTES: usize = 1024 * 1024;
 pub const MAX_CASE_FILES: usize = 64;
 /// Largest submitted MODFLOW 6 model accepted, across all its files.
 pub const MAX_MODEL_BYTES: usize = 1024 * 1024;
+/// Largest submitted JSBSim aircraft accepted.
+pub const MAX_AIRCRAFT_BYTES: usize = 256 * 1024;
 /// Most files a submitted MODFLOW 6 model may carry.
 pub const MAX_MODEL_FILES: usize = 64;
 
@@ -1601,6 +1616,78 @@ fn execute_ifcopenshell(req: &EngineJobRequest) -> Result<EngineJobResult, Execu
     })
 }
 
+fn execute_jsbsim(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "jsbsim", JSBSIM_JOB_TYPE)?;
+    let aircraft = submitted_text(req, "aircraft", "the JSBSim aircraft configuration file")?;
+    if !jsbsim::is_aircraft(aircraft) {
+        return Err(ExecutionError::Invalid(
+            "parameters.aircraft is not a JSBSim aircraft: it must be an `<fdm_config>` \
+             configuration file"
+                .to_string(),
+        ));
+    }
+    jsbsim::aircraft_name(aircraft).ok_or_else(|| {
+        ExecutionError::Invalid(
+            "parameters.aircraft declares no usable `name` on its `<fdm_config>` element, and \
+             JSBSim loads an aircraft by name"
+                .to_string(),
+        )
+    })?;
+    if aircraft.len() > MAX_AIRCRAFT_BYTES {
+        return Err(ExecutionError::Invalid(format!(
+            "parameters.aircraft is {} bytes; the limit is {MAX_AIRCRAFT_BYTES}",
+            aircraft.len()
+        )));
+    }
+
+    require_installed(
+        "jsbsim",
+        jsbsim::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with jsbsim installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = jsbsim::run_aircraft(aircraft, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    let mut warnings = Vec::new();
+    if run.steps as f64 * run.delta_t_s + 1e-9 < jsbsim::JOB_SECONDS {
+        warnings.push(format!(
+            "the model reached {:.3} s, not the {} s the job asks for: it ran out of steps",
+            run.simulated_seconds,
+            jsbsim::JOB_SECONDS
+        ));
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": JSBSIM_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "engine_version": run.engine_version,
+            "aircraft": run.aircraft,
+            "aircraft_bytes": run.aircraft_bytes,
+            "delta_t_s": run.delta_t_s,
+            "simulated_seconds": run.simulated_seconds,
+            "steps": run.steps,
+            "initial_altitude_ft": run.initial_altitude_ft,
+            "final_altitude_ft": run.final_altitude_ft,
+            "velocities_fps": run.velocities_fps,
+            "attitude_deg": run.attitude_deg,
+            "mach": run.mach,
+            "free_fall_drop_ft": run.free_fall_drop_ft,
+            "free_fall_speed_fps": run.free_fall_speed_fps,
+            "fall_error_percent": run.fall_error_percent,
+            "speed_error_percent": run.speed_error_percent,
+            "log": tail(&run.log, MAX_LOG_BYTES),
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 fn execute_modflow(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
     expect_job_type(req, "modflow", MODFLOW_JOB_TYPE)?;
     let files = submitted_files(
@@ -1911,6 +1998,7 @@ mod tests {
             "ifcopenshell",
             "opendss",
             "modflow",
+            "jsbsim",
         ] {
             let contract = contract(engine_id)
                 .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
@@ -2864,6 +2952,52 @@ mod tests {
         for voltage in load {
             assert!((0.99..=1.0).contains(&voltage), "{voltage}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_aircraft_is_integrated_and_anything_else_is_refused() -> Result<(), String> {
+        // Not an aircraft at all: refused before anything is looked for.
+        match execute(&request(
+            "jsbsim",
+            Some(JSBSIM_JOB_TYPE),
+            json!({ "aircraft": "<aircraft/>" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("fdm_config"), "{message}")
+            }
+            other => return Err(format!("expected an aircraft refusal, got {other:?}")),
+        }
+        // A configuration without a name cannot be loaded, because JSBSim loads by name.
+        match execute(&request(
+            "jsbsim",
+            Some(JSBSIM_JOB_TYPE),
+            json!({ "aircraft": "<fdm_config version=\"2.0\"></fdm_config>" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => assert!(message.contains("name"), "{message}"),
+            other => return Err(format!("expected a name refusal, got {other:?}")),
+        }
+        if jsbsim::available().is_none() {
+            eprintln!("SKIP: jsbsim is not importable in this environment");
+            return Ok(());
+        }
+        let run = execute(&request(
+            "jsbsim",
+            Some(JSBSIM_JOB_TYPE),
+            json!({ "aircraft": jsbsim::example_aircraft() }),
+        )) //
+        .map_err(|error| error.to_string())?;
+        assert_eq!(run.output["job_type"], JSBSIM_JOB_TYPE);
+        assert_eq!(run.output["aircraft"], "atlas-free-fall");
+        assert!(
+            run.output["fall_error_percent"]
+                .as_f64()
+                .ok_or("fall_error_percent")?
+                < 1.0
+        );
+        assert!(
+            run.output["final_altitude_ft"].as_f64().ok_or("altitude")? < jsbsim::JOB_ALTITUDE_FT
+        );
         Ok(())
     }
 

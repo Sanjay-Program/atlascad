@@ -40,7 +40,7 @@ numeric priority.
    as dependencies change.
 3. **PR-009** — measured at 10k triangles; capture browser frame time next.
 4. **PR-006 / PR-007 / PR-012** — closed with scripted or inspected checks.
-5. **PR-008 / PR-010** — adapter and provenance work; seventeen engines now execute submitted jobs and the
+5. **PR-008 / PR-010** — adapter and provenance work; eighteen engines now execute submitted jobs and the
    rest refuse by name, which is the correct interim state.
 
 PR-001/002/003 are closed only because each has a regression test in the workspace suite; a future

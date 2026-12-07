@@ -126,7 +126,7 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Seventeen engines have a general job adapter, six through the batch entry point their own
+"run this job". Eighteen engines have a general job adapter, six through the batch entry point their own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
 `parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
 `parameters.input_deck`, `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
@@ -137,7 +137,7 @@ carrying an `epJSON` case and an optional weather file, and `openvsp` with
 run as `ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2`, `SU2_CFD`, `energyplus` or `vspscript`. The
 response carries the solver's own exit code, its log and the files the run wrote.
 
-Eleven engines take their own data format rather than program text: `pandapower` with
+Twelve engines take their own data format rather than program text: `pandapower` with
 `job_type: "pandapower_network"` carrying a JSON network of buses, external grids, lines and loads;
 `epanet` with `job_type: "epanet_inp"` and `swmm` with `job_type: "swmm_inp"` carrying those
 engines' own `.inp` models; `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string;
@@ -147,7 +147,8 @@ case-relative path to file text; `mujoco` with `job_type: "mujoco_model"` carryi
 to hold fixed, `ifcopenshell` with `job_type: "ifc_file"` carrying an IFC STEP file, `kicad` with
 `job_type: "kicad_pcb"` carrying a board, which its binary checks directly, and `opendss` with
 `job_type: "opendss_circuit"` carrying a `.dss` script, and `modflow` with `job_type:
-"modflow_model"` carrying a MODFLOW 6 file set. Each is written to
+"modflow_model"` carrying a MODFLOW 6 file set, and `jsbsim` with `job_type: "jsbsim_aircraft"`
+carrying an aircraft configuration file. Each is written to
 a private file (or, for OpenFOAM, a private directory) and handed to the engine, so the job carries
 a network, a case, a model, a board or a molecule and never code.
 
@@ -326,6 +327,19 @@ The file is passed to IfcOpenShell exactly as submitted, so the library's reader
 model; the volume is the mesher's triangles, not a formula. A model with more than 200 products
 meshes the first 200 and says so in its warnings.
 
+Measured 2026-12-07 on JSBSim 1.3.3:
+
+| Job | Result |
+| --- | --- |
+| The adapter's 2,000 lb aircraft with no lift and no drag, submitted as `jsbsim_aircraft` | `status: completed`, 101 ms, aircraft loaded by name, 121 steps of 1/120 s to 1.0083 s, final altitude 983.6895 ft (fall 16.3105 ft against ½ g t² = 16.3563 ft, 0.28 %), 32.3518 ft/s against g t = 32.4421 ft/s (0.28 %), Mach 0.0291, `fnv1a64-912018ace948786a` |
+| The same aircraft again | Same digest and same state |
+| Text that is not an `<fdm_config>` file | `400`, `bad_request`: there is no aircraft to load |
+| A configuration whose `<fdm_config>` has no usable `name` | `400`, `bad_request`: JSBSim loads an aircraft by name |
+| A configuration with empty `<metrics>` and `<mass_balance>` | `422`, `solver_failed`: the engine rejects it |
+
+The gap against free fall is the engine's own first-order integration at its 1/120 s step, not a
+missing force: the run's speed and its fall are both 0.28 % below the continuous solution.
+
 Measured 2026-12-07 on MODFLOW 6 6.8.1 (FloPy 3.12.0):
 
 | Job | Result |
@@ -374,7 +388,6 @@ trust when this page and it disagree.
 Every registry entry has a benchmark adapter, so there is no engine without a measured row. What is
 still unmeasured: memory ceilings and hardware-GPU frame times (the headless frame-time figure on
 SwiftShader is recorded in PR-009 of the remediation backlog), a second independent reference for
-the CalculiX document solve, and job execution for the seventeen engines other than ngspice,
-CalculiX, Gmsh and SU2. For those engines the solver's entry point is a library call or a case directory (say an
-OpenFOAM tutorial layout), not a single deck, so a job adapter would have to define and document
-per-engine job semantics rather than hand the solver a file it already knows how to read.
+the CalculiX document solve, and job execution for OpenSees, OCCT and DWSIM, whose only entry
+point is an API call: a job would have to be code run inside the process that owns the session, not
+a file the solver reads, so those three refuse with `501` and name no job type they cannot honour.

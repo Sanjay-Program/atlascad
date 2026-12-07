@@ -3888,8 +3888,8 @@ fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::erro
 #[test]
 fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::Error>> {
     use atlas_engine_manager::{
-        cantera, epanet, ifcopenshell, kicad, modflow, mujoco, opendss, openfoam, pandapower,
-        rdkit, swmm,
+        cantera, epanet, ifcopenshell, jsbsim, kicad, modflow, mujoco, opendss, openfoam,
+        pandapower, rdkit, swmm,
     };
     let (_dir, _path, handle) = fixture("library_jobs", [40.0, 30.0, 10.0])?;
     let addr = handle.addr();
@@ -3907,6 +3907,7 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
         ("ifc_file", "ifcopenshell"),
         ("opendss_circuit", "opendss"),
         ("modflow_model", "modflow"),
+        ("jsbsim_aircraft", "jsbsim"),
     ] {
         let body = format!(r#"{{"job_type":"{job_type}"}}"#);
         let template = post(addr, "/api/engines/job-template", &body)?;
@@ -3971,6 +3972,43 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
                 .is_some_and(|message| message.contains("mfsim.nam")),
             "{rejected}"
         );
+    }
+
+    if jsbsim::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"jsbsim_aircraft"}"#,
+        )?;
+        let template = json(&template)?;
+        let aircraft = template["parameters"]["aircraft"]
+            .as_str()
+            .ok_or("aircraft")?;
+        let request_body = serde_json::json!({
+            "engine_id": "jsbsim",
+            "job_type": "jsbsim_aircraft",
+            "parameters": { "aircraft": aircraft }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["aircraft"], "atlas-free-fall", "{text}");
+        let fall = run["metrics"]["fall_error_percent"]
+            .as_f64()
+            .ok_or("fall_error_percent")?;
+        assert!(fall < 1.0, "{text}");
+        let altitude = run["metrics"]["final_altitude_ft"]
+            .as_f64()
+            .ok_or("final_altitude_ft")?;
+        assert!(altitude < 1000.0 && altitude > 900.0, "{altitude}");
+        // Something that is not an aircraft is refused before the engine starts.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"jsbsim","job_type":"jsbsim_aircraft","parameters":{"aircraft":"<aircraft/>"}}"#,
+        )?;
+        assert_eq!(rejected.status, 400);
     }
 
     // A network that is not a network is refused before any interpreter starts.
@@ -4659,6 +4697,7 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
             "epanet",
             "gmsh",
             "ifcopenshell",
+            "jsbsim",
             "kicad",
             "modflow",
             "mujoco",

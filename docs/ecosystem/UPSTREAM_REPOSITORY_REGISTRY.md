@@ -90,7 +90,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **OpenVSP** | `github.com/OpenVSP/OpenVSP` | `3.57.1` | NASA Open Source 1.3 | C++ | Parametric aircraft geometric modeling and aerodynamic evaluation | `vspscript` batch interpreter | **BENCHMARK ADAPTER + job execution** (`openvsp_script`) |
-| **JSBSim** | `github.com/JSBSim-Team/jsbsim` | `v1.2.0` | LGPL-2.1 | C++ | 6-DOF flight dynamics and control system modeling | C++ bridge / CLI worker | **BENCHMARK ADAPTER** |
+| **JSBSim** | `github.com/JSBSim-Team/jsbsim` | `v1.2.0` | LGPL-2.1 | C++ | 6-DOF flight dynamics and control system modeling | C++ bridge / CLI worker | **BENCHMARK ADAPTER + job execution** (`jsbsim_aircraft`) |
 | **MuJoCo** | `github.com/google-deepmind/mujoco` | `3.1.5` | Apache-2.0 | C | High-speed multi-joint contact physics and robot dynamics | C API / Native wrapper | **BENCHMARK ADAPTER + job execution** (`mujoco_model`) |
 | **ROS 2** | `github.com/ros2/ros2` | `Iron / Jazzy` | Apache-2.0 | C++ / Python | Robot operating system, kinematic chains (URDF), workcells | URDF parser & ROS2 node bridge | **NO ADAPTER** |
 | **CARLA** | `github.com/carla-simulator/carla` | `0.9.15` | MIT | C++ / Python | Open-source autonomous driving simulator | Python client bridge | **RESEARCHED** |
