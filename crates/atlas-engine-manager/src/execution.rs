@@ -2875,12 +2875,27 @@ mod tests {
                 .map(|(path, text)| (path, serde_json::Value::from(text)))
                 .collect(),
         );
-        let run = execute(&request(
+        // A model without the simulation name file has nothing `mf6` could be run on, which is
+        // refused before anything is looked for.
+        match execute(&request(
+            "modflow",
+            Some(MODFLOW_JOB_TYPE),
+            json!({ "model": "{\"atlas.dis\":\"BEGIN dimensions\\nEND dimensions\\n\"}" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("mfsim.nam"), "{message}")
+            }
+            other => return Err(format!("expected a model refusal, got {other:?}")),
+        }
+        if modflow::available().is_none() {
+            eprintln!("SKIP: flopy is not importable in this environment");
+            return Ok(());
+        }
+        let run = match execute(&request(
             "modflow",
             Some(MODFLOW_JOB_TYPE),
             json!({ "model": model.to_string() }),
-        ));
-        let run = match run {
+        )) {
             Ok(run) => run,
             Err(ExecutionError::SolverFailed(message)) if message.contains("not executable") => {
                 eprintln!("SKIP: mf6 is not installed in this environment: {message}");
@@ -2895,18 +2910,6 @@ mod tests {
         let heads = run.output["heads_m"].as_array().ok_or("heads")?;
         assert_eq!(heads[0].as_f64().map(f64::round), Some(100.0));
         assert_eq!(heads[9].as_f64().map(f64::round), Some(90.0));
-
-        // A model without the simulation name file has nothing `mf6` could be run on.
-        match execute(&request(
-            "modflow",
-            Some(MODFLOW_JOB_TYPE),
-            json!({ "model": "{\"atlas.dis\":\"BEGIN dimensions\\nEND dimensions\\n\"}" }),
-        )) {
-            Err(ExecutionError::Invalid(message)) => {
-                assert!(message.contains("mfsim.nam"), "{message}")
-            }
-            other => return Err(format!("expected a model refusal, got {other:?}")),
-        }
         Ok(())
     }
 
