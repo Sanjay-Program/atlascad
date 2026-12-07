@@ -25,8 +25,8 @@ with its mesh, `energyplus` a submitted `energyplus_case` with an optional weath
 `pandapower` a submitted `pandapower_network`, `epanet` an `epanet_inp` model, `swmm` a `swmm_inp`
 model, `rdkit` an `rdkit_smiles` molecule, `openfoam` an `openfoam_case` (a whole case directory),
 `mujoco` a `mujoco_model` MJCF, `cantera` a `cantera_mixture`, `kicad` a `kicad_pcb` board and
-`ifcopenshell` an `ifc_file` model. The other engines refuse with `501` and name the job types they
-support.
+`ifcopenshell` an `ifc_file` model and `opendss` an `opendss_circuit` script. The other engines refuse
+with `501` and name the job types they support.
 
 ## Researched, not integrated
 

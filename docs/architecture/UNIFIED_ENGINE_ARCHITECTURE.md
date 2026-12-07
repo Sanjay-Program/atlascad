@@ -61,6 +61,7 @@ submission:
 | `cantera` | `cantera_mixture` | `parameters.mixture` | the submitted mixture equilibrated in the submitted mode |
 | `kicad` | `kicad_pcb` | `parameters.board` | `kicad-cli pcb drc` over the submitted board |
 | `ifcopenshell` | `ifc_file` | `parameters.model` | the submitted IFC file read, counted and meshed |
+| `opendss` | `opendss_circuit` | `parameters.circuit` | the submitted `.dss` script compiled and solved |
 | `calculix` | `calculix_input_deck` | `parameters.input_deck` | `ccx` on the submitted `.inp` |
 | `gmsh` | `gmsh_geo_mesh` | `parameters.geo` | `gmsh -nt 1 -3 -format msh2` on the submitted `.geo` |
 | `su2` | `su2_config` | `parameters.config` + `parameters.mesh` | `SU2_CFD job.cfg`, mesh written under the configuration's `MESH_FILENAME` |

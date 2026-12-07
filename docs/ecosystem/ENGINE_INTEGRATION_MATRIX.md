@@ -14,7 +14,7 @@
 > `epanet_inp`/`swmm_inp` models, `RDKit` parses a submitted `rdkit_smiles` molecule, `OpenFOAM`
 > runs a submitted `openfoam_case` directory, `MuJoCo` steps a submitted `mujoco_model`,
 > `Cantera` equilibrates a submitted `cantera_mixture`, `KiCad` checks a submitted `kicad_pcb`
-> board and `IfcOpenShell` reads a submitted `ifc_file` model. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
+> board, `IfcOpenShell` reads a submitted `ifc_file` model and `OpenDSS` solves a submitted `opendss_circuit` script. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
 
@@ -38,7 +38,7 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **ngspice** | Electronics / ECAD | Transient, AC small-signal, DC operating point SPICE | C ABI / Process-Isolated | SPICE Netlist (`.cir`) | Raw vector data, CSV | Fast stack | **BENCHMARK ADAPTER + job execution** (`spice_netlist`) |
 | **KiCad CLI** | Electronics / ECAD | PCB design rule check (DRC), Gerber generation | Process-Isolated CLI | `.kicad_pcb`, `.kicad_sch` | Gerber, Excellon drill | 2 GB RAM | **BENCHMARK ADAPTER + job execution** (`kicad_pcb`) |
 | **pandapower** | Electrical Power | Balanced 3-phase AC load flow, short circuit calculation | Python Subprocess IPC | JSON grid topology | Bus voltages, branch loads | 2 GB RAM | **BENCHMARK ADAPTER + job execution** (`pandapower_network`) |
-| **OpenDSS** | Electrical Power | Distribution feeder simulation, PV/storage hosting capacity | C ABI / Subprocess | OpenDSS script | Line losses, profile charts | 4 GB RAM | **BENCHMARK ADAPTER** |
+| **OpenDSS** | Electrical Power | Distribution feeder simulation, PV/storage hosting capacity | C ABI / Subprocess | OpenDSS script | Line losses, profile charts | 4 GB RAM | **BENCHMARK ADAPTER + job execution** (`opendss_circuit`) |
 | **Cantera** | Chemical Engineering| Gas-phase kinetics, equilibrium, 1D laminar flames | Python / C++ Bridge | YAML / CTI mechanism | Species mole fractions | Single-thread | **BENCHMARK ADAPTER + job execution** (`cantera_mixture`) |
 | **DWSIM** | Chemical Engineering| Steady-state chemical process flowsheets, distillation | Process-Isolated CLI | DWSIM flowsheet XML | Stream compositions, enthalpy | 4 Cores, 8 GB | **BENCHMARK ADAPTER** (IAPWS-IF97 enthalpy) |
 | **RDKit** | Molecular Modeling | 2D SMILES parsing, 3D conformer generation, MMFF94 forcefield | C++ ABI / Subprocess | SMILES, SDF, MOL | PDB, 3D MOL coordinates | 2 GB RAM | **BENCHMARK ADAPTER + job execution** (`rdkit_smiles`) |

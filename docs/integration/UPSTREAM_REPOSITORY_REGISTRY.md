@@ -30,7 +30,7 @@
 | **ngspice** | `https://github.com/ngspice/ngspice` | `ngspice-43` | C | BSD-3-Clause / LGPL | Shared library / CLI worker | **BENCHMARK ADAPTER** |
 | **kicad** | `https://gitlab.com/kicad/code/kicad` | `10.0.8` | C++ | GPL-3.0+ | File parser & `kicad-cli` runner | **BENCHMARK ADAPTER + job execution** (`kicad_pcb`) |
 | **pandapower** | `https://github.com/e2nIEE/pandapower` | `v2.14.11` | Python | BSD-3-Clause | Python IPC worker bridge | **BENCHMARK ADAPTER** |
-| **opendss** | `https://github.com/tshort/OpenDSS` | `v9.6.1` | Pascal / C ABI | BSD-3-Clause | C ABI (`libdss_capi`) | **BENCHMARK ADAPTER** |
+| **opendss** | `https://github.com/tshort/OpenDSS` | `v9.6.1` | Pascal / C ABI | BSD-3-Clause | C ABI (`libdss_capi`) | **BENCHMARK ADAPTER + job execution** (`opendss_circuit`) |
 | **cantera** | `https://github.com/Cantera/cantera` | `v3.0.0` | C++ | BSD-3-Clause | C++ / Python bridge | **BENCHMARK ADAPTER + job execution** (`cantera_mixture`) |
 | **dwsim** | `https://github.com/DanWBR/dwsim` | `v9.0.5` | C# / .NET | GPL-3.0 | .NET automation assembly | **Benchmark adapter** (`Automation3`) |
 | **rdkit** | `https://github.com/rdkit/rdkit` | `Release_2024_03_1` | C++ | BSD-3-Clause | C++ library / Python adapter | **BENCHMARK ADAPTER** |

@@ -10,7 +10,7 @@ they have been replaced with the measured state below.
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
 | **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
-those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), `su2` a submitted configuration plus the mesh it names (`su2_config`), `energyplus` a submitted `epJSON` case with an optional weather file (`energyplus_case`), and `openvsp` a submitted AngelScript (`openvsp_script`). Eight library engines take submitted data rather than a program: `pandapower` a JSON network (`pandapower_network`), `epanet` and `swmm` their own `.inp` models (`epanet_inp`, `swmm_inp`), `rdkit` a SMILES string (`rdkit_smiles`), `openfoam` a whole case directory as a map of case-relative path to file text (`openfoam_case`), `mujoco` an MJCF model (`mujoco_model`), `cantera` a mixture specification (`cantera_mixture`) and `ifcopenshell` an IFC file (`ifc_file`); `kicad` is a binary whose input is the board file itself (`kicad_pcb`). Every other job type refuses with `501` and names what is supported. |
+those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), `su2` a submitted configuration plus the mesh it names (`su2_config`), `energyplus` a submitted `epJSON` case with an optional weather file (`energyplus_case`), and `openvsp` a submitted AngelScript (`openvsp_script`). Eight library engines take submitted data rather than a program: `pandapower` a JSON network (`pandapower_network`), `epanet` and `swmm` their own `.inp` models (`epanet_inp`, `swmm_inp`), `rdkit` a SMILES string (`rdkit_smiles`), `openfoam` a whole case directory as a map of case-relative path to file text (`openfoam_case`), `mujoco` an MJCF model (`mujoco_model`), `cantera` a mixture specification (`cantera_mixture`) and `ifcopenshell` an IFC file (`ifc_file`); `kicad` is a binary whose input is the board file itself (`kicad_pcb`); `opendss` takes its own command script (`opendss_circuit`). Every other job type refuses with `501` and names what is supported. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
 ## Registry (24 engines)
@@ -30,7 +30,7 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 | `energyplus` | Building energy | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::energyplus`, through `energyplus`) | `energyplus_case` simulates the submitted case | Real EnergyPlus 26.2.0 constant-temperature design day over a 110 m² box with fixed film coefficients: 1,381.068 W cooling against the closed-form `G + ΣA·U·ΔT` 1,381.068 W (2.6 × 10⁻¹³ %). A submitted design-day case runs in ~1 s and reports its own exit code, warning and severe counts, the 24 report rows it wrote and a digest that is stable across runs; a case the simulator rejects returns `422` with its own error line |
 | `kicad` | PCB | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::kicad`, `execution`, through `kicad-cli pcb drc`) | `kicad_pcb` checks the submitted board | Real KiCad 10.0.8 DRC on two constructed boards: three sub-rule gaps report exactly three clearance violations and the compliant board none (0.0 % count error). A submitted `.kicad_pcb` is checked as written and reports every finding with its type, severity and description: the adapter's board reports exactly the three clearance violations its gaps imply (plus `track_dangling` warnings for its floating ends) in 825 ms with a digest stable across runs, and a file that is not a board is refused `400` |
 | `pandapower` | Power systems | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::pandapower`, `execution`) | `pandapower_network` solves the submitted JSON network | Real pandapower 3.2.1 two-bus power flow, 2.5e-14 % from the exact voltage root, 5 iterations; a submitted network solves to the same 0.8798668869 pu root and a network with no source returns `422` |
-| `opendss` | Distribution | **BENCHMARK ADAPTER** (`atlas-engine-manager::opendss`, through OpenDSSDirect) | Refuses (`501`) | Real OpenDSSDirect 0.9.4 three-phase feeder: load bus 0.999356359442962 pu vs the quadratic root 0.9993562956388551 pu (6.4e-6 %), losses 0.6439117296954501 kW vs `3 I² R` 0.643911805562509 kW |
+| `opendss` | Distribution | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::opendss`, `execution`, through OpenDSSDirect) | `opendss_circuit` solves the submitted `.dss` script | Real OpenDSSDirect 0.9.4 three-phase feeder: load bus 0.999356359442962 pu vs the quadratic root 0.9993562956388551 pu (6.4e-6 %), losses 0.6439117296954501 kW vs `3 I² R` 0.643911805562509 kW. A submitted `.dss` script is compiled and solved by the engine's own command processor: the adapter's feeder written as commands solves in 507 ms to 0.999356359 pu on all three load nodes, 2 iterations and 0.6439117296929471 kW of losses with a run-stable digest; a script that defines no circuit is refused `400` and a command OpenDSS rejects returns `422` |
 | `cantera` | Chemical kinetics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::cantera`, `execution`) | `cantera_mixture` equilibrates the submitted mixture | Real Cantera 3.2.0 thermochemistry: methane LHV 802.557 kJ/mol vs the standard 802.3 (0.032 %), flame temperature 2,224.6 K. A submitted mixture names a mechanism the installation ships plus its composition and the state to hold fixed; stoichiometric methane in air equilibrates to the same 2,224.6 K with CO₂ and H₂O among the products, and a composition the mechanism does not contain returns `422` |
 | `dwsim` | Process flowsheet | **BENCHMARK ADAPTER** (`atlas-engine-manager::dwsim`, through `Automation3` on the .NET runtime) | Refuses (`501`) | Real DWSIM 9.0.5 flowsheet built through `Automation3` on .NET 8.0.34: pure water at 120 °C and 1 atm solves to 2716.4707 kJ/kg against the IAPWS-IF97 table 2716.6 kJ/kg (0.0048 %), and the 20 °C liquid state to 84.013 against 83.9 kJ/kg (0.13 %) |
 | `rdkit` | Molecular chemistry | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::rdkit`, `execution`) | `rdkit_smiles` parses the submitted molecule | Real RDKit 2026.9.2 benzene: C₆H₆, 78.046950192 Da vs 78.0469501914 Da from exact atomic masses; a submitted `CCO` returns C2H6O and 46.0418647 Da, and a string RDKit cannot parse returns `422` with its own parser message |
@@ -57,9 +57,10 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
   submitted `openvsp_script`), `pandapower` (a submitted `pandapower_network`), `epanet` and
   `swmm` (their submitted `.inp` models), `rdkit` (a submitted `rdkit_smiles` molecule), `openfoam`
   (a submitted `openfoam_case`), `mujoco` (a submitted `mujoco_model`), `cantera` (a submitted
-  `cantera_mixture`), `kicad` (a submitted `kicad_pcb` board) and `ifcopenshell` (a submitted
-  `ifc_file` model); for the other six engines it refuses with `501` and names the job types that
-  engine supports, rather than returning a benchmark dressed as a job.
+  `cantera_mixture`), `kicad` (a submitted `kicad_pcb` board), `ifcopenshell` (a submitted
+  `ifc_file` model) and `opendss` (a submitted `opendss_circuit` script); for the other five engines
+  it refuses with `501` and names the job types that engine supports, rather than returning a
+  benchmark dressed as a job.
 
 ## Job execution contract
 
@@ -80,7 +81,7 @@ build a valid submission without guessing, and the studio's engine manager uses 
 | The solver is installed but failed to start, exceeded its timeout, or could not be read | `422` | `status: failed`, `error.kind: solver_failed`, the process error |
 | No installed solver | `501` | `unavailable`, message names the missing binary and says `no solver was run` |
 
-Fifteen engines answer today, six through a batch entry point that takes program text and nine
+Sixteen engines answer today, six through a batch entry point that takes program text and ten
 through their own data format:
 
 | Engine | `job_type` | Parameter | What runs |
@@ -100,6 +101,7 @@ through their own data format:
 | `cantera` | `cantera_mixture` | `parameters.mixture` | `ct.Solution(mechanism)` with the submitted `TPX`, then `equilibrate` in the submitted mode |
 | `kicad` | `kicad_pcb` | `parameters.board` | `kicad-cli pcb drc --format json` on the submitted board |
 | `ifcopenshell` | `ifc_file` | `parameters.model` | `ifcopenshell.file.from_string` on the submitted STEP file, then `ifcopenshell.geom` over its products |
+| `opendss` | `opendss_circuit` | `parameters.circuit` | OpenDSS compiles the submitted `.dss` script and solves the circuit it defines |
 
 Each deck and case is capped at 256 KiB, an SU2 mesh at 4 MiB and a weather file at 4 MiB; each is
 written to a private work directory, and run with a timeout clamped to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
@@ -143,13 +145,18 @@ submission form should start from, plus where that text came from:
 | `epanet_inp` | `adapter_case` | the one-pipe `.inp` network the EPANET adapter is benchmarked with |
 | `swmm_inp` | `adapter_case` | the single-conduit `.inp` model the SWMM adapter is benchmarked with |
 | `rdkit_smiles` | `adapter_case` | benzene, the molecule the RDKit adapter is benchmarked with |
+| `openfoam_case` | `adapter_case` | the channel case the OpenFOAM adapter is benchmarked with, as a map of relative path to file text |
+| `mujoco_model` | `adapter_case` | the pendulum MJCF model the MuJoCo adapter is benchmarked with |
+| `cantera_mixture` | `adapter_case` | the methane–air mixture the Cantera adapter is benchmarked with |
+| `kicad_pcb` | `adapter_case` | the board the KiCad adapter is benchmarked with, including its clearance violations |
+| `ifc_file` | `adapter_case` | the IFC4 wall the IfcOpenShell adapter is benchmarked with |
+| `opendss_circuit` | `adapter_case` | the feeder the OpenDSS adapter is benchmarked with, written as `.dss` commands |
 | anything else | — | `400 bad_request`, naming the job types that do have a template |
 
 The response also carries `notes` stating what the template is and is not (a box is only exact for
-a box; the EnergyPlus, pandapower, EPANET, SWMM and RDKit cases do not describe the model). The studio's engine manager asks for the
+a box; the library cases from EnergyPlus down do not describe the model). The studio's engine manager asks for the
 template when it opens a submission form and fills the parameters with it, leaving text the caller
-has already typed untouched; without a template the form keeps the adapter's tested example. Both
-geometry templates and all four library templates are executed by the HTTP tests as submitted jobs,
+has already typed untouched; without a template the form keeps the adapter's tested example. Both geometry templates and every library template are executed by the HTTP tests as submitted jobs,
 so a template the solver rejects, or whose text drifts from what its adapter's tests run, would fail
 the suite.
 

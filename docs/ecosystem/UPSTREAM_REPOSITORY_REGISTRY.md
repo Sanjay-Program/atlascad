@@ -69,7 +69,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | **ngspice** | `github.com/ngspice/ngspice` / `ngspice.sourceforge.io` | `ngspice-43` | BSD-3-Clause / LGPL | C | Mixed-signal SPICE analog/digital circuit simulation | Shared library (`libngspice`) / CLI | **BENCHMARK ADAPTER** |
 | **KiCad** | `gitlab.com/kicad/code/kicad` / `github.com/KiCad/kicad-source-mirror` | `8.0.2` | GPL-3.0+ | C++ | Schematic capture, PCB layout, Gerber generation | File parser & CLI tool runner | **BENCHMARK ADAPTER + job execution** (`kicad_pcb`) |
 | **pandapower**| `github.com/e2nIEE/pandapower` | `v2.14.11` | BSD-3-Clause | Python | Electrical power grid power flow, short-circuit, and state estimation | Python IPC bridge | **BENCHMARK ADAPTER** |
-| **OpenDSS** | `github.com/tshort/OpenDSS` | `v9.6.1` | BSD-3-Clause | Pascal / C ABI | Distribution system power flow and renewable integration | C ABI (`dss_capi`) | **BENCHMARK ADAPTER** |
+| **OpenDSS** | `github.com/tshort/OpenDSS` | `v9.6.1` | BSD-3-Clause | Pascal / C ABI | Distribution system power flow and renewable integration | C ABI (`dss_capi`) | **BENCHMARK ADAPTER + job execution** (`opendss_circuit`) |
 | **Xyce** | `github.com/Xyce/Xyce` | `7.8` | GPL-3.0 | C++ | Massively parallel SPICE circuit simulation | CLI subprocess | **RESEARCHED** |
 
 ---

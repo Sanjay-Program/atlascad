@@ -13,6 +13,10 @@
 //! and the recorded deviation covers.
 //!
 //! The interpreter is discovered by [`crate::python`]; `opendssdirect` must be importable from it.
+//!
+//! A job submits a `.dss` script: OpenDSS's own command language is the engine's data entry point,
+//! so the submitted text is compiled and solved exactly as written and the reported node voltages,
+//! losses and source power are the circuit's own results.
 
 use crate::process::provenance;
 use crate::python;
@@ -57,6 +61,149 @@ pub struct OpendssBenchmark {
     pub elapsed_ms: u64,
     /// FNV-1a over the script and the solver's stdout.
     pub provenance_hash: String,
+}
+
+/// Verified result of one submitted circuit.
+#[derive(Debug, Clone, Serialize)]
+pub struct OpendssJob {
+    pub solver_version: String,
+    pub executable: String,
+    pub circuit_bytes: usize,
+    pub converged: bool,
+    pub iterations: u64,
+    pub buses: Vec<String>,
+    /// Every node's per-unit voltage magnitude, in the order OpenDSS lists its nodes.
+    pub nodes: Vec<OpendssNode>,
+    /// Total circuit losses, in kW and kvar.
+    pub losses_kw: f64,
+    pub losses_kvar: f64,
+    /// Power the circuit draws at its source, in kW and kvar.
+    pub total_power_kw: f64,
+    pub total_power_kvar: f64,
+    pub log: String,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the submitted circuit and the solver's stdout.
+    pub provenance_hash: String,
+}
+
+/// One node of a solved circuit.
+#[derive(Debug, Clone, Serialize)]
+pub struct OpendssNode {
+    pub name: String,
+    pub vm_pu: f64,
+}
+
+/// The circuit the benchmark solves, as the `.dss` file OpenDSS reads.
+#[must_use]
+pub fn example_circuit() -> &'static str {
+    "Clear\n\
+     New Circuit.atlas basekv=12.47 pu=1 phases=3 MVAsc3=1e9 MVAsc1=1e9\n\
+     New Linecode.atlasline nphases=3 r1=0.1 x1=0.1 units=km\n\
+     New Line.atlasline bus1=sourcebus bus2=load length=1 units=km linecode=atlasline\n\
+     New Load.atlasload bus1=load phases=3 conn=delta kv=12.47 kw=1000 pf=1\n\
+     Set voltagebases=[12.47]\n\
+     Calcvoltagebases\n\
+     Solve\n"
+}
+
+/// Whether `text` looks like an OpenDSS script: it must define a circuit.
+#[must_use]
+pub fn is_circuit(text: &str) -> bool {
+    text.to_lowercase().contains("new circuit")
+}
+
+/// Compile and solve a submitted `.dss` circuit, then report what OpenDSS computed.
+///
+/// The script is written to a private file and compiled by the library's own command processor,
+/// so the circuit is exactly the commands a caller would type at the OpenDSS prompt.
+pub fn run_circuit(text: &str, timeout: Duration) -> Result<OpendssJob, String> {
+    let (executable, version) = available().ok_or(
+        "opendssdirect is not importable: set ATLAS_PYTHON to an interpreter with opendssdirect installed",
+    )?;
+    let started = Instant::now();
+    let (result, stdout) = python::run_json_with_input(job_script(), "circuit.dss", text, timeout)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let converged = python::boolean(&result, "converged")?;
+    if !converged {
+        return Err(format!(
+            "OpenDSS did not converge on the submitted circuit after {} iteration(s)",
+            python::number(&result, "iterations")? as u64
+        ));
+    }
+    let buses: Vec<String> = result
+        .get("buses")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("the solver output has no bus list")?
+        .iter()
+        .filter_map(|bus| bus.as_str().map(str::to_string))
+        .collect();
+    let nodes = result
+        .get("nodes")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("the solver output has no node voltages")?
+        .iter()
+        .map(|node| {
+            Ok(OpendssNode {
+                name: node
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or("a node has no name")?
+                    .to_string(),
+                vm_pu: python::number(node, "vm_pu")?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if nodes.is_empty() {
+        return Err("OpenDSS listed no node voltages for the submitted circuit".to_string());
+    }
+
+    let provenance_hash = provenance(&[text.as_bytes(), stdout.as_bytes()]);
+    Ok(OpendssJob {
+        solver_version: version,
+        executable: executable.display().to_string(),
+        circuit_bytes: text.len(),
+        converged,
+        iterations: python::number(&result, "iterations")? as u64,
+        buses,
+        nodes,
+        losses_kw: python::number(&result, "losses_kw")?,
+        losses_kvar: python::number(&result, "losses_kvar")?,
+        total_power_kw: python::number(&result, "total_power_kw")?,
+        total_power_kvar: python::number(&result, "total_power_kvar")?,
+        log: stdout,
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash,
+    })
+}
+
+/// Compile the submitted script, solve it and print the circuit's own results.
+fn job_script() -> &'static str {
+    r#"import json
+import os
+import opendssdirect as dss
+
+dss.Text.Command("Clear")
+dss.Text.Command("Compile " + os.environ["ATLAS_JOB_INPUT"])
+dss.Text.Command("Solve")
+
+names = dss.Circuit.AllNodeNames()
+values = dss.Circuit.AllBusMagPu()
+losses = dss.Circuit.Losses()
+power = dss.Circuit.TotalPower()
+print(json.dumps({
+    "converged": bool(dss.Solution.Converged()),
+    "iterations": int(dss.Solution.Iterations()),
+    "buses": [str(name) for name in dss.Circuit.AllBusNames()],
+    "nodes": [
+        {"name": str(name), "vm_pu": float(value)} for name, value in zip(names, values)
+    ],
+    "losses_kw": float(losses[0]) / 1000.0,
+    "losses_kvar": float(losses[1]) / 1000.0,
+    "total_power_kw": float(power[0]),
+    "total_power_kvar": float(power[1]),
+}))
+"#
 }
 
 /// The interpreter and the OpenDSSDirect version, when the module is importable.
@@ -246,6 +393,54 @@ mod tests {
             result.source_vm_pu
         );
         assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_circuit_script_is_what_defines_a_circuit() {
+        assert!(is_circuit(example_circuit()));
+        assert!(is_circuit("new circuit.x basekv=12.47"));
+        assert!(!is_circuit("New Linecode.x nphases=3 r1=0.1 x1=0.1"));
+    }
+
+    /// The submitted circuit is the benchmark's own feeder written as commands, so its load bus
+    /// must land on the same quadratic root the benchmark checks.
+    #[test]
+    fn a_submitted_circuit_solves_to_the_reference_root() -> Result<(), Box<dyn std::error::Error>>
+    {
+        if available().is_none() {
+            eprintln!("SKIP: opendssdirect is not importable in this environment");
+            return Ok(());
+        }
+        let job = run_circuit(example_circuit(), Duration::from_secs(120))
+            .map_err(std::io::Error::other)?;
+        assert!(job.converged);
+        assert!(job.iterations >= 1);
+        assert_eq!(job.buses, vec!["sourcebus".to_string(), "load".to_string()]);
+        let load = job
+            .nodes
+            .iter()
+            .filter(|node| node.name.starts_with("load"))
+            .map(|node| node.vm_pu)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            load.len(),
+            3,
+            "a three-phase load bus has one node per phase"
+        );
+        let analytic = analytic_vm_pu();
+        for voltage in load {
+            assert!(
+                (voltage - analytic).abs() / analytic < 1e-4,
+                "submitted circuit's load bus {voltage} pu differs from {analytic} pu"
+            );
+        }
+        assert!(
+            (job.losses_kw - analytic_losses_kw(analytic)).abs() / job.losses_kw < 1e-4,
+            "submitted circuit's losses {} kW differ from 3 I² R",
+            job.losses_kw
+        );
+        assert!(job.provenance_hash.starts_with("fnv1a64-"));
         Ok(())
     }
 }

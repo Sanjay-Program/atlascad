@@ -14,19 +14,20 @@
 //! running `ngspice`, `ccx`, `gmsh`, `SU2_CFD`, `energyplus` or `vspscript` on the same files by
 //! hand.
 //!
-//! Eight library engines have a general *data* entry point instead of a program: pandapower takes a
+//! Nine library engines have a general *data* entry point instead of a program: pandapower takes a
 //! JSON network, EPANET and SWMM take their own `.inp` model files, RDKit takes a SMILES string,
 //! OpenFOAM takes a whole case directory (a map of relative path to file text), MuJoCo takes an
-//! MJCF model, Cantera a mixture specification and IfcOpenShell an IFC file; KiCad is a binary whose
-//! input is the board file itself. Those jobs carry a network, a case, a model, a board or a
-//! molecule, never code, and the engine's own parser decides whether the input describes one. It is behind the same defences as
+//! MJCF model, Cantera a mixture specification, IfcOpenShell an IFC file and OpenDSS a `.dss`
+//! script; KiCad is a binary whose input is the board file itself. Those jobs carry a network, a
+//! case, a model, a board, a circuit or a molecule, never code, and the engine's own parser decides
+//! whether the input describes one. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
 use crate::{
-    calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, kicad, mujoco, ngspice, openfoam,
-    openvsp, pandapower, rdkit, su2, swmm,
+    calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, kicad, mujoco, ngspice, opendss,
+    openfoam, openvsp, pandapower, rdkit, su2, swmm,
 };
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
@@ -63,6 +64,8 @@ pub const CANTERA_JOB_TYPE: &str = "cantera_mixture";
 pub const KICAD_JOB_TYPE: &str = "kicad_pcb";
 /// Job type that submits an IFC model and reads its entities, geometry and volume.
 pub const IFC_JOB_TYPE: &str = "ifc_file";
+/// Job type that submits an OpenDSS circuit and solves it.
+pub const OPENDSS_JOB_TYPE: &str = "opendss_circuit";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -199,6 +202,11 @@ const IFC_MODEL_PARAMETER: &[JobParameter] = &[JobParameter {
     label: "An IFC model (a STEP physical file, `.ifc`)",
     required: true,
 }];
+const OPENDSS_CIRCUIT_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "circuit",
+    label: "An OpenDSS script (`.dss`) defining and solving a circuit",
+    required: true,
+}];
 
 /// The job an engine's adapter accepts, `None` when it has no job adapter.
 #[must_use]
@@ -264,6 +272,10 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: IFC_JOB_TYPE,
             parameters: IFC_MODEL_PARAMETER,
         }),
+        "opendss" => Some(JobContract {
+            job_type: OPENDSS_JOB_TYPE,
+            parameters: OPENDSS_CIRCUIT_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -287,6 +299,7 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "cantera" => &[CANTERA_JOB_TYPE],
         "kicad" => &[KICAD_JOB_TYPE],
         "ifcopenshell" => &[IFC_JOB_TYPE],
+        "opendss" => &[OPENDSS_JOB_TYPE],
         _ => &[],
     }
 }
@@ -313,6 +326,7 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "cantera" => execute_cantera(req),
         "kicad" => execute_kicad(req),
         "ifcopenshell" => execute_ifcopenshell(req),
+        "opendss" => execute_opendss(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -1552,6 +1566,63 @@ fn execute_ifcopenshell(req: &EngineJobRequest) -> Result<EngineJobResult, Execu
     })
 }
 
+fn execute_opendss(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "opendss", OPENDSS_JOB_TYPE)?;
+    let circuit = submitted_text(req, "circuit", "the OpenDSS script to solve")?;
+    if !opendss::is_circuit(circuit) {
+        return Err(ExecutionError::Invalid(
+            "parameters.circuit is not an OpenDSS circuit: the script must define one with `New \
+             Circuit`, or it has nothing to solve"
+                .to_string(),
+        ));
+    }
+
+    require_installed(
+        "opendss",
+        opendss::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with opendssdirect installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = opendss::run_circuit(circuit, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    let mut warnings = Vec::new();
+    if run
+        .nodes
+        .iter()
+        .any(|node| node.vm_pu < 0.9 || node.vm_pu > 1.1)
+    {
+        warnings.push(
+            "a node solved outside 0.9–1.1 pu: the voltages are the solver's, not a compliance check"
+                .to_string(),
+        );
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": OPENDSS_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "circuit_bytes": run.circuit_bytes,
+            "converged": run.converged,
+            "iterations": run.iterations,
+            "buses": run.buses,
+            "nodes": run.nodes,
+            "losses_kw": run.losses_kw,
+            "losses_kvar": run.losses_kvar,
+            "total_power_kw": run.total_power_kw,
+            "total_power_kvar": run.total_power_kvar,
+            "log": tail(&run.log, MAX_LOG_BYTES),
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 /// Warnings a library engine's own stdout raised: truncated, or silent when nothing came back.
 fn log_warnings(log: &str) -> Vec<String> {
     if log.len() > MAX_LOG_BYTES {
@@ -1734,6 +1805,7 @@ mod tests {
             "cantera",
             "kicad",
             "ifcopenshell",
+            "opendss",
         ] {
             let contract = contract(engine_id)
                 .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
@@ -2645,6 +2717,49 @@ mod tests {
             }
             other => Err(format!("expected a non-IFC refusal, got {other:?}")),
         }
+    }
+
+    #[test]
+    fn a_submitted_circuit_solves_and_a_script_without_one_is_refused() -> Result<(), String> {
+        match execute(&request(
+            "opendss",
+            Some(OPENDSS_JOB_TYPE),
+            json!({ "circuit": "New Linecode.x nphases=3 r1=0.1 x1=0.1" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("New Circuit"), "{message}");
+            }
+            other => return Err(format!("expected a circuit refusal, got {other:?}")),
+        }
+        if opendss::available().is_none() {
+            eprintln!("SKIP: opendssdirect is not importable in this environment");
+            return Ok(());
+        }
+        let result = execute(&request(
+            "opendss",
+            Some(OPENDSS_JOB_TYPE),
+            json!({ "circuit": opendss::example_circuit() }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(result.output["job_type"], OPENDSS_JOB_TYPE);
+        assert_eq!(result.output["converged"], true);
+        assert_eq!(result.output["buses"].as_array().map(Vec::len), Some(2));
+        let load = result.output["nodes"]
+            .as_array()
+            .ok_or("nodes")?
+            .iter()
+            .filter(|node| {
+                node["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("load"))
+            })
+            .map(|node| node["vm_pu"].as_f64().unwrap_or(f64::NAN))
+            .collect::<Vec<_>>();
+        assert_eq!(load.len(), 3, "three phases, three load nodes");
+        for voltage in load {
+            assert!((0.99..=1.0).contains(&voltage), "{voltage}");
+        }
+        Ok(())
     }
 
     #[test]

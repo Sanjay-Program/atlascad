@@ -126,7 +126,7 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Fifteen engines have a general job adapter, six through the batch entry point their own
+"run this job". Sixteen engines have a general job adapter, six through the batch entry point their own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
 `parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
 `parameters.input_deck`, `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
@@ -137,15 +137,16 @@ carrying an `epJSON` case and an optional weather file, and `openvsp` with
 run as `ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2`, `SU2_CFD`, `energyplus` or `vspscript`. The
 response carries the solver's own exit code, its log and the files the run wrote.
 
-Nine engines take their own data format rather than program text: `pandapower` with
+Ten engines take their own data format rather than program text: `pandapower` with
 `job_type: "pandapower_network"` carrying a JSON network of buses, external grids, lines and loads;
 `epanet` with `job_type: "epanet_inp"` and `swmm` with `job_type: "swmm_inp"` carrying those
 engines' own `.inp` models; `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string;
 `openfoam` with `job_type: "openfoam_case"` carrying a whole case directory as a JSON object of
 case-relative path to file text; `mujoco` with `job_type: "mujoco_model"` carrying an MJCF model;
 `cantera` with `job_type: "cantera_mixture"` carrying a mechanism name, a composition and the state
-to hold fixed, `ifcopenshell` with `job_type: "ifc_file"` carrying an IFC STEP file, and `kicad`
-with `job_type: "kicad_pcb"` carrying a board, which its binary checks directly. Each is written to
+to hold fixed, `ifcopenshell` with `job_type: "ifc_file"` carrying an IFC STEP file, `kicad` with
+`job_type: "kicad_pcb"` carrying a board, which its binary checks directly, and `opendss` with
+`job_type: "opendss_circuit"` carrying a `.dss` script. Each is written to
 a private file (or, for OpenFOAM, a private directory) and handed to the engine, so the job carries
 a network, a case, a model, a board or a molecule and never code.
 
@@ -323,6 +324,19 @@ Measured 2026-12-06 on IfcOpenShell 0.9.0.post1:
 The file is passed to IfcOpenShell exactly as submitted, so the library's reader decides what is a
 model; the volume is the mesher's triangles, not a formula. A model with more than 200 products
 meshes the first 200 and says so in its warnings.
+
+Measured 2026-12-06 on OpenDSSDirect 0.9.4:
+
+| Job | Result |
+| --- | --- |
+| The adapter's feeder as `.dss` commands (329 bytes), submitted as `opendss_circuit` | `status: completed`, 507 ms, converged after 2 iterations, buses `sourcebus` and `load`, load nodes `load.1`–`load.3` at 0.999356359 pu, losses 0.6439117296929471 kW and 0.4447236187126856 kvar, source draw −1000.6439107870726 kW, `fnv1a64-45d0083be21ab356` |
+| The same script again | Same digest and same node voltages |
+| A script with `New Linecode` but no `New Circuit` | `400`, `bad_request`: there is nothing to solve |
+| `NoSuchCommand foo` | `422`, `solver_failed`, OpenDSSDirect's own command-processor error |
+
+The script is compiled by OpenDSS's own command processor from a private file, so it is exactly
+what a caller would type at the prompt; the node voltages, losses and source power are the
+circuit's results, not a recomputation.
 
 The digest covers the submitted input and its data files. For ngspice that is every file the deck
 wrote except the log; for CalculiX it is `job.dat` and `job.frd`; for Gmsh it is the `.msh` it wrote;

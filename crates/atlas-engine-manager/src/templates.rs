@@ -22,11 +22,12 @@
 
 use crate::execution::{
     CANTERA_JOB_TYPE, ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, IFC_JOB_TYPE,
-    KICAD_JOB_TYPE, MUJOCO_JOB_TYPE, OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE,
-    RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
+    KICAD_JOB_TYPE, MUJOCO_JOB_TYPE, OPENDSS_JOB_TYPE, OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE,
+    PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
 };
 use crate::{
-    cantera, energyplus, epanet, ifcopenshell, kicad, mujoco, openfoam, pandapower, rdkit, swmm,
+    cantera, energyplus, epanet, ifcopenshell, kicad, mujoco, opendss, openfoam, pandapower, rdkit,
+    swmm,
 };
 use serde::Serialize;
 
@@ -44,6 +45,7 @@ const SUPPORTED_TEMPLATES: &[&str] = &[
     CANTERA_JOB_TYPE,
     KICAD_JOB_TYPE,
     IFC_JOB_TYPE,
+    OPENDSS_JOB_TYPE,
 ];
 
 /// The document's axis-aligned bounds, in millimetres.
@@ -158,6 +160,7 @@ pub fn template(
         CANTERA_JOB_TYPE => Ok(cantera_mixture()),
         KICAD_JOB_TYPE => Ok(kicad_board()),
         IFC_JOB_TYPE => Ok(ifc_model()),
+        OPENDSS_JOB_TYPE => Ok(opendss_circuit()),
         other => Err(TemplateError::Unsupported(other.to_string())),
     }
 }
@@ -491,6 +494,28 @@ pub fn ifc_model() -> Template {
     }
 }
 
+/// The circuit the OpenDSS adapter solves, written in OpenDSS's own command language.
+#[must_use]
+pub fn opendss_circuit() -> Template {
+    Template {
+        engine_id: "opendss",
+        job_type: OPENDSS_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "circuit",
+            text: opendss::example_circuit().to_string(),
+        }],
+        notes: vec![
+            "This is the feeder the OpenDSS adapter is benchmarked with, as the `.dss` commands that \
+             build it: 1 km of 0.1 + j0.1 Ω line at 12.47 kV feeding 1 MW at unity power factor."
+                .to_string(),
+            "A CAD solid has no buses, lines or loads, so the text is a verified starting point, \
+             not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
 /// Compact fixed-precision number for solver scripts: no exponent, no trailing zeros.
 fn quantity(value: f64) -> String {
     let rounded = (value * 1e6).round() / 1e6;
@@ -614,6 +639,7 @@ mod tests {
             (CANTERA_JOB_TYPE, "cantera", "mixture"),
             (KICAD_JOB_TYPE, "kicad", "board"),
             (IFC_JOB_TYPE, "ifcopenshell", "model"),
+            (OPENDSS_JOB_TYPE, "opendss", "circuit"),
         ] {
             let template = template(job_type, "studio", None).map_err(|_| "template")?;
             assert_eq!(template.engine_id, engine_id, "{job_type}");
@@ -679,6 +705,11 @@ mod tests {
         assert!(
             ifc.parameters[0].text.contains("IFCWALL"),
             "the template must be the adapter's wall"
+        );
+        let circuit = template(OPENDSS_JOB_TYPE, "studio", None).map_err(|_| "template")?;
+        assert!(
+            circuit.parameters[0].text.contains("New Circuit.atlas"),
+            "the template must be the adapter's feeder"
         );
         Ok(())
     }

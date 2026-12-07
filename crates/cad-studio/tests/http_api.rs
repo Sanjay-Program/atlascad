@@ -3888,7 +3888,7 @@ fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::erro
 #[test]
 fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::Error>> {
     use atlas_engine_manager::{
-        cantera, epanet, ifcopenshell, kicad, mujoco, openfoam, pandapower, rdkit, swmm,
+        cantera, epanet, ifcopenshell, kicad, mujoco, opendss, openfoam, pandapower, rdkit, swmm,
     };
     let (_dir, _path, handle) = fixture("library_jobs", [40.0, 30.0, 10.0])?;
     let addr = handle.addr();
@@ -3904,6 +3904,7 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
         ("cantera_mixture", "cantera"),
         ("kicad_pcb", "kicad"),
         ("ifc_file", "ifcopenshell"),
+        ("opendss_circuit", "opendss"),
     ] {
         let body = format!(r#"{{"job_type":"{job_type}"}}"#);
         let template = post(addr, "/api/engines/job-template", &body)?;
@@ -4125,6 +4126,51 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
             addr,
             "/api/engines/run",
             r#"{"engine_id":"kicad","job_type":"kicad_pcb","parameters":{"board":"(kicad_sch (version 20241229))"}}"#,
+        )?;
+        assert_eq!(rejected.status, 400);
+    }
+
+    if opendss::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"opendss_circuit"}"#,
+        )?;
+        let template = json(&template)?;
+        let circuit = template["parameters"]["circuit"]
+            .as_str()
+            .ok_or("circuit")?;
+        let request_body = serde_json::json!({
+            "engine_id": "opendss",
+            "job_type": "opendss_circuit",
+            "parameters": { "circuit": circuit }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["converged"], true);
+        let load = run["metrics"]["nodes"]
+            .as_array()
+            .ok_or("nodes")?
+            .iter()
+            .filter(|node| {
+                node["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("load"))
+            })
+            .map(|node| node["vm_pu"].as_f64().unwrap_or(f64::NAN))
+            .collect::<Vec<_>>();
+        assert_eq!(load.len(), 3, "{text}");
+        assert!(
+            load.iter().all(|voltage| (0.999..1.0).contains(voltage)),
+            "{load:?}"
+        );
+        // A script that defines no circuit is refused before the solver runs.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"opendss","job_type":"opendss_circuit","parameters":{"circuit":"New Linecode.x nphases=3 r1=0.1 x1=0.1"}}"#,
         )?;
         assert_eq!(rejected.status, 400);
     }
@@ -4567,6 +4613,7 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
             "kicad",
             "mujoco",
             "ngspice",
+            "opendss",
             "openfoam",
             "openvsp",
             "pandapower",
