@@ -39,4 +39,4 @@
 | **mujoco** | `https://github.com/google-deepmind/mujoco` | `3.1.5` | C | Apache-2.0 | C API / Native wrapper | **BENCHMARK ADAPTER + job execution** (`mujoco_model`) |
 | **epanet** | `https://github.com/USEPA/EPANET` | `v2.2.0` | C | Public Domain / CC0 | C API (`libepanet2`) / CLI | **BENCHMARK ADAPTER** |
 | **swmm** | `https://github.com/USEPA/Stormwater-Management-Model` | `v5.2.4` | C | Public Domain / CC0 | C API / CLI runner | **BENCHMARK ADAPTER** |
-| **modflow** | `https://github.com/MODFLOW-ORG/modflow6` | `6.4.4` | Fortran | Public Domain (US) | FloPy / CLI runner | **BENCHMARK ADAPTER** |
+| **modflow** | `https://github.com/MODFLOW-ORG/modflow6` | `6.4.4` | Fortran | Public Domain (US) | FloPy / CLI runner | **BENCHMARK ADAPTER + job execution** (`modflow_model`) |

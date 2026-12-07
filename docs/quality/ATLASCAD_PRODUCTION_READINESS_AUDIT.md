@@ -104,15 +104,15 @@ wrongly. See [`../kernel-comparison.md`](../kernel-comparison.md).
   and runs a submitted `openvsp_script`; engines without an adapter still answer `501` with the
   same message. A solver that is installed but times out answers `422` rather than `501`, since the
   job did start.
-- **Remaining risk:** twenty-one engines have a real benchmarked adapter and sixteen execute
+- **Remaining risk:** twenty-one engines have a real benchmarked adapter and seventeen execute
   submitted jobs — six through program text (ngspice, CalculiX, Gmsh, SU2, EnergyPlus, OpenVSP)
-  and ten through the engine's own data format (a pandapower JSON network, EPANET and SWMM `.inp`
-  models, an RDKit SMILES string, an OpenFOAM case directory, an MJCF model, a Cantera mixture, a
-  KiCad board, an IFC model and an OpenDSS circuit). `/api/engines` now publishes their `job_contracts` (job type plus the
+  and eleven through the engine's own data format (a pandapower JSON network, EPANET and SWMM
+  `.inp` models, an RDKit SMILES string, an OpenFOAM case directory, an MJCF model, a Cantera
+  mixture, a KiCad board, an IFC model, an OpenDSS circuit and a MODFLOW 6 file set). `/api/engines` now publishes their `job_contracts` (job type plus the
   parameter names the adapter reads, marking an optional one) and the engine manager builds its
-  run actions from them: **Run Job** is enabled only for those sixteen engines, and opens a submission form holding the input the adapter's tests
+  run actions from them: **Run Job** is enabled only for those seventeen engines, and opens a submission form holding the input the adapter's tests
   run, so a studio action submits a job the server actually executes and the console prints the
-  solver's own log, warnings and digest. Run actions on the other eight engines are disabled and
+  solver's own log, warnings and digest. Run actions on the other seven engines are disabled and
   name the reason; a request that bypasses the UI still receives `501`. The form is filled from
   `POST /api/engines/job-template`, which builds a starter input from the active document where the
   job type maps geometry: a Gmsh `.geo` box over the model's axis-aligned bounds and an OpenVSP

@@ -39,7 +39,7 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 | `mujoco` | Robotics dynamics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::mujoco`, `execution`) | `mujoco_model` steps the submitted MJCF model | Real MuJoCo 4.0.1 free fall: 5.094950949999747 m vs `z₀ − ½ g t²` 5.095 m (9.6e-4 %). A submitted MJCF model is compiled, reset and stepped for one simulated second at its own timestep (capped at 200,000 steps); the free-fall model returns the same 5.095 m in its `qpos`, and a model the compiler rejects returns `422` |
 | `epanet` | Water hydraulics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::epanet`, through WNTR, `execution`) | `epanet_inp` runs the submitted `.inp` network | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %); the submitted `.inp` of the same network solves to 97.1062 m (0.001 %) and a network with no source returns `422` |
 | `swmm` | Stormwater | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::swmm`, through PySWMM, `execution`) | `swmm_inp` routes the submitted `.inp` model | Real EPA SWMM 5.2.4 (PySWMM 2.0.1) conduit run: steady depth 0.21197301723800868 m vs Manning normal depth 0.211986104203291 m (6.2e-3 %), flow 0.09999999999999978 m³/s vs the 0.1 m³/s inflow; the submitted `.inp` of the same conduit routes to the same depth within 5 % and reports the engine's own 5.2.4 version |
-| `modflow` | Groundwater | **BENCHMARK ADAPTER** (`atlas-engine-manager::modflow`, through FloPy) | Refuses (`501`) | Real MODFLOW 6 (Flopy 3.12.0, `mf6` 6.8.1) ten-cell confined aquifer: heads match the linear profile to 1.4e-13 %, boundary inflow 111.11111111111144 m³/day vs Darcy's law 111.11111111111111 m³/day |
+| `modflow` | Groundwater | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::modflow`, `execution`, through FloPy) | `modflow_model` runs the submitted file set | Real MODFLOW 6 (Flopy 3.12.0, `mf6` 6.8.1) ten-cell confined aquifer: heads match the linear profile to 1.4e-13 %, boundary inflow 111.11111111111144 m³/day vs Darcy's law 111.11111111111111 m³/day. The benchmark's aquifer written by FloPy into nine files is submitted unchanged and run in 747 ms: normal termination, 10 heads from 100 m to 90 m, `atlas.hds` and `atlas.cbc` written, digest `fnv1a64-54e52fb72e233993` stable across runs; files without `mfsim.nam` are refused `400` and a model `mf6` rejects returns `422` with its own error report |
 | `occt` | B-Rep kernel | **BENCHMARK ADAPTER** (`atlas-engine-manager::occt`, through pythonocc-core) | Refuses (`501`) | Real OCCT 8.0.1.2 boolean cut: volume 21,738.05328941535 mm³ vs `a·b·c − πr²h` 21,738.053289415348 mm³ (1.7e-14 %), surface area and centre of mass checked too |
 
 ## Summary
@@ -58,7 +58,8 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
   `swmm` (their submitted `.inp` models), `rdkit` (a submitted `rdkit_smiles` molecule), `openfoam`
   (a submitted `openfoam_case`), `mujoco` (a submitted `mujoco_model`), `cantera` (a submitted
   `cantera_mixture`), `kicad` (a submitted `kicad_pcb` board), `ifcopenshell` (a submitted
-  `ifc_file` model) and `opendss` (a submitted `opendss_circuit` script); for the other five engines
+  `ifc_file` model), `opendss` (a submitted `opendss_circuit` script) and `modflow` (a submitted
+  `modflow_model` file set); for the other four engines
   it refuses with `501` and names the job types that engine supports, rather than returning a
   benchmark dressed as a job.
 
@@ -81,7 +82,7 @@ build a valid submission without guessing, and the studio's engine manager uses 
 | The solver is installed but failed to start, exceeded its timeout, or could not be read | `422` | `status: failed`, `error.kind: solver_failed`, the process error |
 | No installed solver | `501` | `unavailable`, message names the missing binary and says `no solver was run` |
 
-Sixteen engines answer today, six through a batch entry point that takes program text and ten
+Seventeen engines answer today, six through a batch entry point that takes program text and eleven
 through their own data format:
 
 | Engine | `job_type` | Parameter | What runs |
@@ -102,6 +103,7 @@ through their own data format:
 | `kicad` | `kicad_pcb` | `parameters.board` | `kicad-cli pcb drc --format json` on the submitted board |
 | `ifcopenshell` | `ifc_file` | `parameters.model` | `ifcopenshell.file.from_string` on the submitted STEP file, then `ifcopenshell.geom` over its products |
 | `opendss` | `opendss_circuit` | `parameters.circuit` | OpenDSS compiles the submitted `.dss` script and solves the circuit it defines |
+| `modflow` | `modflow_model` | `parameters.model` | `mf6` runs the submitted file set, then its listing and head files are read back |
 
 Each deck and case is capped at 256 KiB, an SU2 mesh at 4 MiB and a weather file at 4 MiB; each is
 written to a private work directory, and run with a timeout clamped to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
@@ -151,6 +153,7 @@ submission form should start from, plus where that text came from:
 | `kicad_pcb` | `adapter_case` | the board the KiCad adapter is benchmarked with, including its clearance violations |
 | `ifc_file` | `adapter_case` | the IFC4 wall the IfcOpenShell adapter is benchmarked with |
 | `opendss_circuit` | `adapter_case` | the feeder the OpenDSS adapter is benchmarked with, written as `.dss` commands |
+| `modflow_model` | `adapter_case` | the confined-aquifer file set the MODFLOW 6 adapter is benchmarked with, nine files `mf6` reads unchanged |
 | anything else | — | `400 bad_request`, naming the job types that do have a template |
 
 The response also carries `notes` stating what the template is and is not (a box is only exact for

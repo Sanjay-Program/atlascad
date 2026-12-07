@@ -101,6 +101,64 @@ pub(crate) fn run_json_with_input(
     Ok((value, stdout))
 }
 
+/// Run `code` in a scratch directory holding a submitted model's files and parse its JSON line.
+///
+/// Each `(relative path, text)` pair is written under the scratch directory and the directory's
+/// path is handed to the script as `ATLAS_JOB_INPUT`, so a model's own file names stay in the
+/// model rather than in the interpreter's source. The directory is removed once the run finishes,
+/// whether it succeeded or not.
+pub(crate) fn run_json_with_files(
+    code: &str,
+    files: &[(String, String)],
+    timeout: Duration,
+) -> Result<(serde_json::Value, String), String> {
+    let python = discover_python()
+        .ok_or("Python is not installed: put python3 on PATH or set ATLAS_PYTHON")?;
+    let workspace = std::env::temp_dir().join(format!(
+        "atlas-model-job-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos())
+    ));
+    std::fs::create_dir_all(&workspace)
+        .map_err(|error| format!("cannot create the job directory: {error}"))?;
+    let written = files.iter().try_for_each(|(path, text)| {
+        let destination = workspace.join(path);
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&destination, text)
+    });
+    if let Err(error) = written {
+        let _ = std::fs::remove_dir_all(&workspace);
+        return Err(format!("cannot write the model's files: {error}"));
+    }
+
+    let mut command = Command::new(&python);
+    command.arg("-c").arg(code);
+    command.env("ATLAS_JOB_INPUT", &workspace);
+    let outcome = output_with_timeout(command, timeout);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let outcome = outcome?;
+    if !outcome.status.success() {
+        return Err(format!(
+            "the Python solver failed with {}: {}",
+            outcome.status,
+            String::from_utf8_lossy(&outcome.stderr).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&outcome.stdout).to_string();
+    let line = stdout
+        .lines()
+        .rev()
+        .find(|line| line.trim_start().starts_with('{'))
+        .ok_or("the Python solver printed no JSON result")?;
+    let value = serde_json::from_str(line.trim())
+        .map_err(|error| format!("the Python solver printed unreadable JSON: {error}"))?;
+    Ok((value, stdout))
+}
+
 /// Run `code`, which must print one JSON object, and parse the last such line.
 pub(crate) fn run_json(
     code: &str,

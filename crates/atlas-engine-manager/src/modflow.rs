@@ -13,12 +13,280 @@
 //!
 //! The interpreter is discovered by [`crate::python`]; `flopy` must be importable from it and
 //! `mf6` must be executable.
+//!
+//! A job submits a MODFLOW 6 model as files: the simulation name file plus the packages it names,
+//! exactly the text `mf6` reads from disk. The submitted tree is written to a private directory,
+//! `mf6` is run on `mfsim.nam` there, and the reported termination, convergence failures and heads
+//! are read back from the listing and head files the solver wrote.
 
 use crate::process::provenance;
 use crate::python;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// Most heads a job reports: a larger grid is summarised by its bounds instead.
+pub const MAX_REPORTED_HEADS: usize = 5_000;
+
+/// Verified result of one submitted model.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModflowJob {
+    /// The `mf6` executable that ran the model.
+    pub engine_executable: String,
+    /// The solver's own version line from the listing file.
+    pub engine_version: String,
+    pub model_files: usize,
+    pub model_bytes: usize,
+    pub normal_termination: bool,
+    /// How many times the solver reported a failure to converge.
+    pub convergence_failures: u64,
+    /// Cells in the reported time step, and their heads in metres when the grid is small enough.
+    pub head_cells: usize,
+    pub heads_m: Vec<f64>,
+    pub min_head_m: Option<f64>,
+    pub max_head_m: Option<f64>,
+    /// Head and budget files the model asked the solver to write, relative to the model directory.
+    pub output_files: Vec<String>,
+    pub log: String,
+    pub elapsed_ms: u64,
+    /// FNV-1a over the model's files and the solver's listing.
+    pub provenance_hash: String,
+}
+
+/// The model the benchmark solves, as the files MODFLOW 6 reads.
+///
+/// The files were written by FloPy for the confined aquifer the adapter constructs and are checked
+/// in as the model a caller can submit unchanged.
+#[must_use]
+pub fn example_model() -> Vec<(String, String)> {
+    const FILES: &[(&str, &str)] = &[
+        (
+            "mfsim.nam",
+            include_str!("modflow_linear_aquifer/mfsim.nam"),
+        ),
+        (
+            "atlas.tdis",
+            include_str!("modflow_linear_aquifer/atlas.tdis"),
+        ),
+        (
+            "atlas.ims",
+            include_str!("modflow_linear_aquifer/atlas.ims"),
+        ),
+        (
+            "atlas.nam",
+            include_str!("modflow_linear_aquifer/atlas.nam"),
+        ),
+        (
+            "atlas.dis",
+            include_str!("modflow_linear_aquifer/atlas.dis"),
+        ),
+        ("atlas.ic", include_str!("modflow_linear_aquifer/atlas.ic")),
+        (
+            "atlas.npf",
+            include_str!("modflow_linear_aquifer/atlas.npf"),
+        ),
+        (
+            "atlas.chd",
+            include_str!("modflow_linear_aquifer/atlas.chd"),
+        ),
+        ("atlas.oc", include_str!("modflow_linear_aquifer/atlas.oc")),
+    ];
+    FILES
+        .iter()
+        .map(|(path, text)| ((*path).to_string(), (*text).to_string()))
+        .collect()
+}
+
+/// Whether the files name a MODFLOW 6 simulation: `mf6` is run on `mfsim.nam`.
+#[must_use]
+pub fn is_model(files: &[(String, String)]) -> bool {
+    files.iter().any(|(path, _)| path == "mfsim.nam")
+}
+
+/// Run a submitted MODFLOW 6 model and report what the solver wrote.
+pub fn run_model(files: &[(String, String)], timeout: Duration) -> Result<ModflowJob, String> {
+    let started = Instant::now();
+    let (result, stdout) = python::run_json_with_files(job_script(), files, timeout)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    let engine_executable = text(&result, "engine_executable")?;
+    if !python::boolean(&result, "ran")? {
+        return Err(format!(
+            "mf6 did not run the submitted model: {}",
+            result
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("no listing was written")
+        ));
+    }
+    let normal_termination = python::boolean(&result, "normal_termination")?;
+    if !normal_termination {
+        return Err(format!(
+            "mf6 reported an abnormal termination on the submitted model: {}",
+            result
+                .get("termination")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("the listing carries no termination message")
+        ));
+    }
+
+    let heads_m: Vec<f64> = result
+        .get("heads_m")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("the solver's output has no heads")?
+        .iter()
+        .filter_map(serde_json::Value::as_f64)
+        .collect();
+    let head_cells = python::number(&result, "head_cells")? as usize;
+    let min_head_m = result.get("min_head_m").and_then(serde_json::Value::as_f64);
+    let max_head_m = result.get("max_head_m").and_then(serde_json::Value::as_f64);
+    let output_files: Vec<String> = result
+        .get("output_files")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("the solver's output has no file list")?
+        .iter()
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect();
+
+    let mut submitted = Vec::new();
+    for (path, text) in files {
+        submitted.extend_from_slice(path.as_bytes());
+        submitted.extend_from_slice(text.as_bytes());
+    }
+    Ok(ModflowJob {
+        engine_executable,
+        engine_version: text(&result, "engine_version")?,
+        model_files: files.len(),
+        model_bytes: files.iter().map(|(_, text)| text.len()).sum(),
+        normal_termination,
+        convergence_failures: python::number(&result, "convergence_failures")? as u64,
+        head_cells,
+        heads_m,
+        min_head_m,
+        max_head_m,
+        output_files,
+        log: stdout.clone(),
+        elapsed_ms: elapsed_ms.max(1),
+        provenance_hash: provenance(&[&submitted, stdout.as_bytes()]),
+    })
+}
+
+fn text(value: &serde_json::Value, key: &str) -> Result<String, String> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("the solver output has no {key}"))
+}
+
+/// Run `mf6` on the submitted model and read its listing and head files.
+fn job_script() -> &'static str {
+    r#"import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+workspace = os.environ["ATLAS_JOB_INPUT"]
+
+
+def find_mf6():
+    candidates = [
+        os.environ.get("ATLAS_MF6"),
+        os.environ.get("MF6_EXE"),
+        os.path.join(os.path.dirname(sys.executable), "mf6"),
+        "mf6",
+    ]
+    for candidate in candidates:
+        if candidate:
+            found = shutil.which(candidate)
+            if found:
+                return found
+    raise SystemExit("mf6 is not executable: set ATLAS_MF6 or install MODFLOW 6")
+
+
+engine = find_mf6()
+completed = subprocess.run(
+    [engine, "mfsim.nam"], cwd=workspace, capture_output=True, text=True, timeout=600
+)
+listing_path = os.path.join(workspace, "mfsim.lst")
+listing = ""
+if os.path.exists(listing_path):
+    with open(listing_path, errors="replace") as handle:
+        listing = handle.read()
+
+version = ""
+for line in listing.splitlines():
+    if line.strip().startswith("MODFLOW 6"):
+        version = line.strip()
+        break
+
+termination = ""
+for line in listing.splitlines():
+    if "termination" in line.lower():
+        termination = line.strip()
+
+heads = []
+head_cells = 0
+min_head = None
+max_head = None
+if listing:
+    try:
+        import flopy
+
+        for head_file in sorted(glob.glob(os.path.join(workspace, "*.hds"))):
+            data = flopy.utils.HeadFile(head_file).get_data()
+            last = data[-1].ravel()
+            head_cells += int(last.size)
+            heads.extend(float(value) for value in last[:5000])
+            finite = [float(value) for value in last if value == value]
+            if finite:
+                low, high = min(finite), max(finite)
+                min_head = low if min_head is None else min(min_head, low)
+                max_head = high if max_head is None else max(max_head, high)
+    except Exception as error:  # noqa: BLE001 - reported, never fatal
+        min_head = None
+        max_head = None
+        heads = []
+        head_cells = -1
+        sys.stderr.write("heads could not be read: %s\n" % error)
+
+problems = [
+    line.strip()
+    for line in listing.splitlines()
+    if any(
+        word in line.lower()
+        for word in ("error", "not found", "does not exist", "cannot", "unable to")
+    )
+]
+solver_error = " | ".join(problems[-5:]) or (completed.stderr or "").strip()
+if not solver_error and completed.returncode != 0:
+    solver_error = listing.strip()[-800:]
+
+outputs = sorted(
+    os.path.basename(name)
+    for name in glob.glob(os.path.join(workspace, "*"))
+    if not os.path.isdir(name)
+    and not os.path.basename(name).endswith((".nam", ".tdis", ".ims", ".dis", ".ic",
+                                             ".npf", ".chd", ".oc", ".lst", ".grb"))
+)
+print(json.dumps({
+    "ran": completed.returncode == 0 and bool(listing),
+    "error": solver_error[-1500:] if completed.returncode != 0 else "",
+    "engine_executable": engine,
+    "engine_version": version,
+    "normal_termination": "normal termination" in listing.lower(),
+    "termination": termination,
+    "convergence_failures": listing.lower().count("failed to converge"),
+    "head_cells": max(head_cells, 0),
+    "heads_m": heads,
+    "min_head_m": min_head,
+    "max_head_m": max_head,
+    "output_files": outputs,
+}))
+"#
+}
 
 /// Aquifer and stress of the test case: ten 100 m cells, 10 m thick and 100 m wide, K = 10 m/day,
 /// the head falling from 100 m to 90 m.
@@ -298,6 +566,57 @@ mod tests {
             result.flow_error_percent
         );
         assert!(result.engine_executable.contains("mf6"));
+        assert!(result.provenance_hash.starts_with("fnv1a64-"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_model_is_the_simulation_name_file() {
+        assert!(is_model(&example_model()));
+        let without = example_model()
+            .into_iter()
+            .filter(|(path, _)| path != "mfsim.nam")
+            .collect::<Vec<_>>();
+        assert!(!is_model(&without));
+    }
+
+    /// The checked-in model is the benchmark's aquifer written by FloPy, so `mf6` must solve it to
+    /// the same linear profile and by the same Darcy flow as the adapter-built model.
+    #[test]
+    fn a_submitted_model_solves_to_the_linear_profile() -> Result<(), Box<dyn std::error::Error>> {
+        if available().is_none() {
+            eprintln!("SKIP: flopy is not importable in this environment");
+            return Ok(());
+        }
+        let files = example_model();
+        let result = match run_model(&files, Duration::from_secs(180)) {
+            Ok(result) => result,
+            Err(message) if message.contains("not executable") => {
+                eprintln!("SKIP: mf6 is not installed in this environment: {message}");
+                return Ok(());
+            }
+            Err(message) => return Err(std::io::Error::other(message).into()),
+        };
+        assert!(result.normal_termination);
+        assert_eq!(result.convergence_failures, 0);
+        assert_eq!(result.head_cells, COLUMNS);
+        assert_eq!(result.heads_m.len(), COLUMNS);
+        assert_eq!(result.model_files, files.len());
+        assert!(result.engine_executable.contains("mf6"));
+        assert!(
+            result.engine_version.contains("MODFLOW 6"),
+            "{}",
+            result.engine_version
+        );
+        assert!(result.output_files.iter().any(|name| name == "atlas.hds"));
+        for (simulated, analytic) in result.heads_m.iter().zip(analytic_heads_m()) {
+            assert!(
+                (simulated - analytic).abs() / 10.0 < 1e-6,
+                "submitted model's head {simulated} m differs from the linear profile {analytic} m"
+            );
+        }
+        assert_eq!(result.min_head_m, Some(90.0));
+        assert_eq!(result.max_head_m, Some(100.0));
         assert!(result.provenance_hash.starts_with("fnv1a64-"));
         Ok(())
     }

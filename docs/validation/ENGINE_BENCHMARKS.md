@@ -126,7 +126,7 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Sixteen engines have a general job adapter, six through the batch entry point their own
+"run this job". Seventeen engines have a general job adapter, six through the batch entry point their own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
 `parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
 `parameters.input_deck`, `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
@@ -137,7 +137,7 @@ carrying an `epJSON` case and an optional weather file, and `openvsp` with
 run as `ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2`, `SU2_CFD`, `energyplus` or `vspscript`. The
 response carries the solver's own exit code, its log and the files the run wrote.
 
-Ten engines take their own data format rather than program text: `pandapower` with
+Eleven engines take their own data format rather than program text: `pandapower` with
 `job_type: "pandapower_network"` carrying a JSON network of buses, external grids, lines and loads;
 `epanet` with `job_type: "epanet_inp"` and `swmm` with `job_type: "swmm_inp"` carrying those
 engines' own `.inp` models; `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string;
@@ -146,7 +146,8 @@ case-relative path to file text; `mujoco` with `job_type: "mujoco_model"` carryi
 `cantera` with `job_type: "cantera_mixture"` carrying a mechanism name, a composition and the state
 to hold fixed, `ifcopenshell` with `job_type: "ifc_file"` carrying an IFC STEP file, `kicad` with
 `job_type: "kicad_pcb"` carrying a board, which its binary checks directly, and `opendss` with
-`job_type: "opendss_circuit"` carrying a `.dss` script. Each is written to
+`job_type: "opendss_circuit"` carrying a `.dss` script, and `modflow` with `job_type:
+"modflow_model"` carrying a MODFLOW 6 file set. Each is written to
 a private file (or, for OpenFOAM, a private directory) and handed to the engine, so the job carries
 a network, a case, a model, a board or a molecule and never code.
 
@@ -324,6 +325,18 @@ Measured 2026-12-06 on IfcOpenShell 0.9.0.post1:
 The file is passed to IfcOpenShell exactly as submitted, so the library's reader decides what is a
 model; the volume is the mesher's triangles, not a formula. A model with more than 200 products
 meshes the first 200 and says so in its warnings.
+
+Measured 2026-12-07 on MODFLOW 6 6.8.1 (FloPy 3.12.0):
+
+| Job | Result |
+| --- | --- |
+| The benchmark's confined aquifer, written by FloPy into nine files (2,138 bytes) and submitted as `modflow_model` | `status: completed`, 747 ms, normal termination, no convergence failures, 10 heads from 100 m to 90 m along the linear profile, `atlas.hds` and `atlas.cbc` written, `fnv1a64-54e52fb72e233993` |
+| The same file set again | Same digest and same heads |
+| A file set with no `mfsim.nam` | `400`, `bad_request`: `mf6` is run on the simulation name file |
+| A `mfsim.nam` whose `EXCHANGES` block is missing | `422`, `solver_failed`, quoting MODFLOW's own `ERROR REPORT` |
+
+The submitted files are exactly the text `mf6` reads from disk, and the heads come back from the
+head file the solver wrote, not from a recomputation.
 
 Measured 2026-12-06 on OpenDSSDirect 0.9.4:
 

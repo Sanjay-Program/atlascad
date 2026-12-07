@@ -22,12 +22,12 @@
 
 use crate::execution::{
     CANTERA_JOB_TYPE, ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, IFC_JOB_TYPE,
-    KICAD_JOB_TYPE, MUJOCO_JOB_TYPE, OPENDSS_JOB_TYPE, OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE,
-    PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
+    KICAD_JOB_TYPE, MODFLOW_JOB_TYPE, MUJOCO_JOB_TYPE, OPENDSS_JOB_TYPE, OPENFOAM_JOB_TYPE,
+    OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
 };
 use crate::{
-    cantera, energyplus, epanet, ifcopenshell, kicad, mujoco, opendss, openfoam, pandapower, rdkit,
-    swmm,
+    cantera, energyplus, epanet, ifcopenshell, kicad, modflow, mujoco, opendss, openfoam,
+    pandapower, rdkit, swmm,
 };
 use serde::Serialize;
 
@@ -45,6 +45,7 @@ const SUPPORTED_TEMPLATES: &[&str] = &[
     CANTERA_JOB_TYPE,
     KICAD_JOB_TYPE,
     IFC_JOB_TYPE,
+    MODFLOW_JOB_TYPE,
     OPENDSS_JOB_TYPE,
 ];
 
@@ -161,6 +162,7 @@ pub fn template(
         KICAD_JOB_TYPE => Ok(kicad_board()),
         IFC_JOB_TYPE => Ok(ifc_model()),
         OPENDSS_JOB_TYPE => Ok(opendss_circuit()),
+        MODFLOW_JOB_TYPE => Ok(modflow_model()),
         other => Err(TemplateError::Unsupported(other.to_string())),
     }
 }
@@ -494,6 +496,36 @@ pub fn ifc_model() -> Template {
     }
 }
 
+/// The model the MODFLOW 6 adapter solves, as the files the solver reads.
+#[must_use]
+pub fn modflow_model() -> Template {
+    let files = modflow::example_model();
+    let model = files
+        .iter()
+        .map(|(path, text)| (path.clone(), serde_json::Value::from(text.clone())))
+        .collect::<serde_json::Map<_, _>>();
+    Template {
+        engine_id: "modflow",
+        job_type: MODFLOW_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "model",
+            text: serde_json::Value::Object(model).to_string(),
+        }],
+        notes: vec![
+            format!(
+                "The confined aquifer the MODFLOW 6 adapter is benchmarked with, as the {} files \
+                 `mf6` reads: a ten-cell, single-layer aquifer at K = 10 m/day with a fixed head of \
+                 100 m and 90 m at its two ends.",
+                files.len()
+            ),
+            "A CAD solid has no aquifer, grid or boundary packages, so the files are a verified \
+             starting point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
 /// The circuit the OpenDSS adapter solves, written in OpenDSS's own command language.
 #[must_use]
 pub fn opendss_circuit() -> Template {
@@ -640,6 +672,7 @@ mod tests {
             (KICAD_JOB_TYPE, "kicad", "board"),
             (IFC_JOB_TYPE, "ifcopenshell", "model"),
             (OPENDSS_JOB_TYPE, "opendss", "circuit"),
+            (MODFLOW_JOB_TYPE, "modflow", "model"),
         ] {
             let template = template(job_type, "studio", None).map_err(|_| "template")?;
             assert_eq!(template.engine_id, engine_id, "{job_type}");

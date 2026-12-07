@@ -14,20 +14,20 @@
 //! running `ngspice`, `ccx`, `gmsh`, `SU2_CFD`, `energyplus` or `vspscript` on the same files by
 //! hand.
 //!
-//! Nine library engines have a general *data* entry point instead of a program: pandapower takes a
+//! Ten library engines have a general *data* entry point instead of a program: pandapower takes a
 //! JSON network, EPANET and SWMM take their own `.inp` model files, RDKit takes a SMILES string,
 //! OpenFOAM takes a whole case directory (a map of relative path to file text), MuJoCo takes an
-//! MJCF model, Cantera a mixture specification, IfcOpenShell an IFC file and OpenDSS a `.dss`
-//! script; KiCad is a binary whose input is the board file itself. Those jobs carry a network, a
-//! case, a model, a board, a circuit or a molecule, never code, and the engine's own parser decides
-//! whether the input describes one. It is behind the same defences as
+//! MJCF model, Cantera a mixture specification, IfcOpenShell an IFC file, OpenDSS a `.dss` script
+//! and MODFLOW 6 a file set; KiCad is a binary whose input is the board file itself. Those jobs
+//! carry a network, a case, a model, a board, a circuit or a molecule, never code, and the engine's
+//! own parser decides whether the input describes one. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
 use crate::{
-    calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, kicad, mujoco, ngspice, opendss,
-    openfoam, openvsp, pandapower, rdkit, su2, swmm,
+    calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, kicad, modflow, mujoco, ngspice,
+    opendss, openfoam, openvsp, pandapower, rdkit, su2, swmm,
 };
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
@@ -66,6 +66,8 @@ pub const KICAD_JOB_TYPE: &str = "kicad_pcb";
 pub const IFC_JOB_TYPE: &str = "ifc_file";
 /// Job type that submits an OpenDSS circuit and solves it.
 pub const OPENDSS_JOB_TYPE: &str = "opendss_circuit";
+/// Job type that submits a MODFLOW 6 model as files and runs it.
+pub const MODFLOW_JOB_TYPE: &str = "modflow_model";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
@@ -207,6 +209,11 @@ const OPENDSS_CIRCUIT_PARAMETER: &[JobParameter] = &[JobParameter {
     label: "An OpenDSS script (`.dss`) defining and solving a circuit",
     required: true,
 }];
+const MODFLOW_MODEL_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "model",
+    label: "A MODFLOW 6 model as JSON: relative file path to file text, including `mfsim.nam`",
+    required: true,
+}];
 
 /// The job an engine's adapter accepts, `None` when it has no job adapter.
 #[must_use]
@@ -276,6 +283,10 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: OPENDSS_JOB_TYPE,
             parameters: OPENDSS_CIRCUIT_PARAMETER,
         }),
+        "modflow" => Some(JobContract {
+            job_type: MODFLOW_JOB_TYPE,
+            parameters: MODFLOW_MODEL_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -300,6 +311,7 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "kicad" => &[KICAD_JOB_TYPE],
         "ifcopenshell" => &[IFC_JOB_TYPE],
         "opendss" => &[OPENDSS_JOB_TYPE],
+        "modflow" => &[MODFLOW_JOB_TYPE],
         _ => &[],
     }
 }
@@ -327,6 +339,7 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "kicad" => execute_kicad(req),
         "ifcopenshell" => execute_ifcopenshell(req),
         "opendss" => execute_opendss(req),
+        "modflow" => execute_modflow(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -1194,27 +1207,36 @@ fn execute_rdkit(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionErr
 pub const MAX_CASE_BYTES: usize = 1024 * 1024;
 /// Most files a submitted OpenFOAM case may carry.
 pub const MAX_CASE_FILES: usize = 64;
+/// Largest submitted MODFLOW 6 model accepted, across all its files.
+pub const MAX_MODEL_BYTES: usize = 1024 * 1024;
+/// Most files a submitted MODFLOW 6 model may carry.
+pub const MAX_MODEL_FILES: usize = 64;
 
-fn execute_openfoam(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
-    expect_job_type(req, "openfoam", OPENFOAM_JOB_TYPE)?;
-    let case = submitted_text(
-        req,
-        "case",
-        "the case files, as a JSON object of case-relative path to file text",
-    )?;
-    let parsed: Value = serde_json::from_str(case).map_err(|error| {
+/// A submitted model directory: a JSON object mapping each relative file path to its text.
+///
+/// The paths are the engine's own file names inside one directory, so they are checked as relative
+/// paths before anything is written.
+fn submitted_files(
+    req: &EngineJobRequest,
+    parameter: &str,
+    what: &str,
+    max_files: usize,
+    max_bytes: usize,
+) -> Result<Vec<(String, String)>, ExecutionError> {
+    let text = submitted_text(req, parameter, what)?;
+    let parsed: Value = serde_json::from_str(text).map_err(|error| {
         ExecutionError::Invalid(format!(
-            "parameters.case is not JSON: {error}; it must map each case file's path to its text"
+            "parameters.{parameter} is not JSON: {error}; it must map each file's path to its text"
         ))
     })?;
     let object = parsed.as_object().ok_or_else(|| {
-        ExecutionError::Invalid(
-            "parameters.case must be a JSON object of case-relative paths to file text".to_string(),
-        )
+        ExecutionError::Invalid(format!(
+            "parameters.{parameter} must be a JSON object of relative paths to file text"
+        ))
     })?;
-    if object.len() > MAX_CASE_FILES {
+    if object.len() > max_files {
         return Err(ExecutionError::Invalid(format!(
-            "parameters.case carries {} files; the limit is {MAX_CASE_FILES}",
+            "parameters.{parameter} carries {} files; the limit is {max_files}",
             object.len()
         )));
     }
@@ -1223,29 +1245,42 @@ fn execute_openfoam(req: &EngineJobRequest) -> Result<EngineJobResult, Execution
     for (path, value) in object {
         let text = value.as_str().ok_or_else(|| {
             ExecutionError::Invalid(format!(
-                "parameters.case.{path} must be the file's text, as a string"
+                "parameters.{parameter}.{path} must be the file's text, as a string"
             ))
         })?;
         if !openfoam::is_case_path(path) {
             return Err(ExecutionError::Invalid(format!(
-                "parameters.case names `{path}`, which is not a relative path inside the case \
-                 directory"
+                "parameters.{parameter} names `{path}`, which is not a relative path inside the \
+                 model directory"
             )));
         }
         if text.len() > MAX_NETLIST_BYTES {
             return Err(ExecutionError::Invalid(format!(
-                "parameters.case.{path} is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+                "parameters.{parameter}.{path} is {} bytes; the limit is {MAX_NETLIST_BYTES}",
                 text.len()
             )));
         }
         total += text.len();
         files.push((path.clone(), text.to_string()));
     }
-    if total > MAX_CASE_BYTES {
+    if total > max_bytes {
         return Err(ExecutionError::Invalid(format!(
-            "parameters.case is {total} bytes across its files; the limit is {MAX_CASE_BYTES}"
+            "parameters.{parameter} is {total} bytes across its files; the limit is {max_bytes}"
         )));
     }
+    Ok(files)
+}
+
+fn execute_openfoam(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "openfoam", OPENFOAM_JOB_TYPE)?;
+    let files = submitted_files(
+        req,
+        "case",
+        "the case files, as a JSON object of case-relative path to file text",
+        MAX_CASE_FILES,
+        MAX_CASE_BYTES,
+    )?;
+    let total = files.iter().map(|(_, text)| text.len()).sum::<usize>();
     if !files.iter().any(|(path, _)| path == "system/controlDict") {
         return Err(ExecutionError::Invalid(
             "parameters.case has no system/controlDict: an OpenFOAM case is run by its controlDict"
@@ -1566,6 +1601,75 @@ fn execute_ifcopenshell(req: &EngineJobRequest) -> Result<EngineJobResult, Execu
     })
 }
 
+fn execute_modflow(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "modflow", MODFLOW_JOB_TYPE)?;
+    let files = submitted_files(
+        req,
+        "model",
+        "the model files, as a JSON object of relative path to file text",
+        MAX_MODEL_FILES,
+        MAX_MODEL_BYTES,
+    )?;
+    if !modflow::is_model(&files) {
+        return Err(ExecutionError::Invalid(
+            "parameters.model has no mfsim.nam: `mf6` is run on the simulation name file, so a \
+             model without one has nothing to run"
+                .to_string(),
+        ));
+    }
+
+    require_installed(
+        "modflow",
+        modflow::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with flopy installed and put `mf6` on PATH",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = modflow::run_model(&files, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    let mut warnings = Vec::new();
+    if run.convergence_failures > 0 {
+        warnings.push(format!(
+            "the solver reported {} failure(s) to converge before it terminated normally: the \
+             heads are the ones it ended with",
+            run.convergence_failures
+        ));
+    }
+    if run.head_cells > modflow::MAX_REPORTED_HEADS {
+        warnings.push(format!(
+            "the model has {} cells, so only their bounds are reported",
+            run.head_cells
+        ));
+    } else if run.head_cells == 0 {
+        warnings
+            .push("the model wrote no heads: its output control package asks for none".to_string());
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": MODFLOW_JOB_TYPE,
+            "engine_version": run.engine_version,
+            "engine_executable": run.engine_executable,
+            "model_files": run.model_files,
+            "model_bytes": run.model_bytes,
+            "normal_termination": run.normal_termination,
+            "convergence_failures": run.convergence_failures,
+            "head_cells": run.head_cells,
+            "heads_m": run.heads_m,
+            "min_head_m": run.min_head_m,
+            "max_head_m": run.max_head_m,
+            "output_files": run.output_files,
+            "log": tail(&run.log, MAX_LOG_BYTES),
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 fn execute_opendss(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
     expect_job_type(req, "opendss", OPENDSS_JOB_TYPE)?;
     let circuit = submitted_text(req, "circuit", "the OpenDSS script to solve")?;
@@ -1806,6 +1910,7 @@ mod tests {
             "kicad",
             "ifcopenshell",
             "opendss",
+            "modflow",
         ] {
             let contract = contract(engine_id)
                 .ok_or_else(|| format!("{engine_id} has an adapter but states no contract"))?;
@@ -2758,6 +2863,49 @@ mod tests {
         assert_eq!(load.len(), 3, "three phases, three load nodes");
         for voltage in load {
             assert!((0.99..=1.0).contains(&voltage), "{voltage}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_model_runs_and_files_without_a_name_file_are_refused() -> Result<(), String> {
+        let model = serde_json::Value::Object(
+            modflow::example_model()
+                .into_iter()
+                .map(|(path, text)| (path, serde_json::Value::from(text)))
+                .collect(),
+        );
+        let run = execute(&request(
+            "modflow",
+            Some(MODFLOW_JOB_TYPE),
+            json!({ "model": model.to_string() }),
+        ));
+        let run = match run {
+            Ok(run) => run,
+            Err(ExecutionError::SolverFailed(message)) if message.contains("not executable") => {
+                eprintln!("SKIP: mf6 is not installed in this environment: {message}");
+                return Ok(());
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        assert_eq!(run.output["job_type"], MODFLOW_JOB_TYPE);
+        assert_eq!(run.output["normal_termination"], true);
+        assert_eq!(run.output["convergence_failures"], 0);
+        assert_eq!(run.output["head_cells"], 10);
+        let heads = run.output["heads_m"].as_array().ok_or("heads")?;
+        assert_eq!(heads[0].as_f64().map(f64::round), Some(100.0));
+        assert_eq!(heads[9].as_f64().map(f64::round), Some(90.0));
+
+        // A model without the simulation name file has nothing `mf6` could be run on.
+        match execute(&request(
+            "modflow",
+            Some(MODFLOW_JOB_TYPE),
+            json!({ "model": "{\"atlas.dis\":\"BEGIN dimensions\\nEND dimensions\\n\"}" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("mfsim.nam"), "{message}")
+            }
+            other => return Err(format!("expected a model refusal, got {other:?}")),
         }
         Ok(())
     }

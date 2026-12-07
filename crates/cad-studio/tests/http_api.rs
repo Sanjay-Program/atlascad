@@ -3888,7 +3888,8 @@ fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::erro
 #[test]
 fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::Error>> {
     use atlas_engine_manager::{
-        cantera, epanet, ifcopenshell, kicad, mujoco, opendss, openfoam, pandapower, rdkit, swmm,
+        cantera, epanet, ifcopenshell, kicad, modflow, mujoco, opendss, openfoam, pandapower,
+        rdkit, swmm,
     };
     let (_dir, _path, handle) = fixture("library_jobs", [40.0, 30.0, 10.0])?;
     let addr = handle.addr();
@@ -3905,6 +3906,7 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
         ("kicad_pcb", "kicad"),
         ("ifc_file", "ifcopenshell"),
         ("opendss_circuit", "opendss"),
+        ("modflow_model", "modflow"),
     ] {
         let body = format!(r#"{{"job_type":"{job_type}"}}"#);
         let template = post(addr, "/api/engines/job-template", &body)?;
@@ -3921,6 +3923,53 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
                     .is_some_and(|note| note.contains("active document")))),
             "{job_type}: the note must say the text is not the document: {}",
             template["notes"]
+        );
+    }
+
+    if modflow::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"modflow_model"}"#,
+        )?;
+        let template = json(&template)?;
+        let model = template["parameters"]["model"].as_str().ok_or("model")?;
+        assert!(model.contains("mfsim.nam"), "{model}");
+        let request_body = serde_json::json!({
+            "engine_id": "modflow",
+            "job_type": "modflow_model",
+            "parameters": { "model": model }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["normal_termination"], true, "{text}");
+        assert_eq!(run["metrics"]["convergence_failures"], 0, "{text}");
+        let heads = run["metrics"]["heads_m"]
+            .as_array()
+            .ok_or("heads")?
+            .iter()
+            .map(|head| head.as_f64().unwrap_or(f64::NAN))
+            .collect::<Vec<_>>();
+        assert_eq!(heads.len(), 10, "{text}");
+        assert!(
+            (heads[0] - 100.0).abs() < 1e-6 && (heads[9] - 90.0).abs() < 1e-6,
+            "{heads:?}"
+        );
+        // Files without the simulation name file are refused before the solver runs.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"modflow","job_type":"modflow_model","parameters":{"model":"{\"atlas.dis\":\"BEGIN options\\nEND options\\n\"}"}}"#,
+        )?;
+        assert_eq!(rejected.status, 400);
+        let rejected = json(&rejected)?;
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("mfsim.nam")),
+            "{rejected}"
         );
     }
 
@@ -4611,6 +4660,7 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
             "gmsh",
             "ifcopenshell",
             "kicad",
+            "modflow",
             "mujoco",
             "ngspice",
             "opendss",

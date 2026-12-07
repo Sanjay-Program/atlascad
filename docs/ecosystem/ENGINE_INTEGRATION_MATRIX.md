@@ -14,7 +14,7 @@
 > `epanet_inp`/`swmm_inp` models, `RDKit` parses a submitted `rdkit_smiles` molecule, `OpenFOAM`
 > runs a submitted `openfoam_case` directory, `MuJoCo` steps a submitted `mujoco_model`,
 > `Cantera` equilibrates a submitted `cantera_mixture`, `KiCad` checks a submitted `kicad_pcb`
-> board, `IfcOpenShell` reads a submitted `ifc_file` model and `OpenDSS` solves a submitted `opendss_circuit` script. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
+> board, `IfcOpenShell` reads a submitted `ifc_file` model, `OpenDSS` solves a submitted `opendss_circuit` script and `MODFLOW 6` runs a submitted `modflow_model` file set. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
 
@@ -47,4 +47,4 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **MuJoCo** | Robotics | Articulated multibody contact physics, forward/inverse dynamics | C ABI / Native Wrapper | MJCF XML, URDF | Generalized coordinates $q$, $\tau$ | 60 FPS real-time | **BENCHMARK ADAPTER + job execution** (`mujoco_model`) |
 | **EPANET** | Environmental | Water distribution hydraulics, water age, chlorine decay | C ABI / Process-Isolated | EPANET `.inp` | Junction pressures, pipe flows | Fast stack | **BENCHMARK ADAPTER + job execution** (`epanet_inp`) |
 | **EPA SWMM** | Environmental | Stormwater urban catchment runoff, sewer routing | C ABI / Process-Isolated | SWMM `.inp` | Hydrographs, overflow volume | Fast stack | **BENCHMARK ADAPTER + job execution** (`swmm_inp`) |
-| **MODFLOW** | Geoscience | 3D finite-difference groundwater flow & head calculation | Process-Isolated Subprocess | MODFLOW 6 package files | Head arrays, cell budgets | 4 GB RAM | **BENCHMARK ADAPTER** |
+| **MODFLOW** | Geoscience | 3D finite-difference groundwater flow & head calculation | Process-Isolated Subprocess | MODFLOW 6 package files | Head arrays, cell budgets | 4 GB RAM | **BENCHMARK ADAPTER + job execution** (`modflow_model`) |

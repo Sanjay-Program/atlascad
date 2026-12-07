@@ -103,5 +103,5 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **EPANET** | `github.com/OpenWaterAnalytics/EPANET` | `v2.2.0` | Public Domain / CC0 | C | Pressurized drinking water distribution pipe networks | C API (`epanet2.dll`/`.so`) / CLI | **BENCHMARK ADAPTER** |
 | **EPA SWMM** | `github.com/OpenWaterAnalytics/Stormwater-Management-Model` | `v5.2.4` | Public Domain / CC0 | C | Stormwater runoff, urban drainage, and wastewater networks | C API / CLI runner | **BENCHMARK ADAPTER** |
-| **MODFLOW** | `github.com/MODFLOW-USGS/modflow6` | `6.4.4` | Public Domain (US) | Fortran | 3D groundwater flow and regional aquifer simulation | FloPy / CLI runner | **BENCHMARK ADAPTER** |
+| **MODFLOW** | `github.com/MODFLOW-USGS/modflow6` | `6.4.4` | Public Domain (US) | Fortran | 3D groundwater flow and regional aquifer simulation | FloPy / CLI runner | **BENCHMARK ADAPTER + job execution** (`modflow_model`) |
 | **Capytaine**| `github.com/mancellin/capytaine` | `v2.1` | GPL-3.0 | Python / Fortran | Linear potential flow for marine hydrodynamic diffraction/radiation | CLI worker | **RESEARCHED** |
