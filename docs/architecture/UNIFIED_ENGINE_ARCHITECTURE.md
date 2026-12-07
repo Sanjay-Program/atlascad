@@ -61,6 +61,7 @@ submission:
 | `cantera` | `cantera_mixture` | `parameters.mixture` | the submitted mixture equilibrated in the submitted mode |
 | `kicad` | `kicad_pcb` | `parameters.board` | `kicad-cli pcb drc` over the submitted board |
 | `ifcopenshell` | `ifc_file` | `parameters.model` | the submitted IFC file read, counted and meshed |
+| `occt` | `occt_step` | `parameters.step` | the submitted STEP exchange file read by `STEPControl_Reader`, its solids measured |
 | `opendss` | `opendss_circuit` | `parameters.circuit` | the submitted `.dss` script compiled and solved |
 | `modflow` | `modflow_model` | `parameters.model` | the submitted MODFLOW 6 file set run by `mf6` |
 | `jsbsim` | `jsbsim_aircraft` | `parameters.aircraft` | the submitted aircraft loaded by name and integrated |

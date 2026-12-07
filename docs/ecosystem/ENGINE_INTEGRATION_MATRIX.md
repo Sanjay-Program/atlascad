@@ -14,7 +14,7 @@
 > `epanet_inp`/`swmm_inp` models, `RDKit` parses a submitted `rdkit_smiles` molecule, `OpenFOAM`
 > runs a submitted `openfoam_case` directory, `MuJoCo` steps a submitted `mujoco_model`,
 > `Cantera` equilibrates a submitted `cantera_mixture`, `KiCad` checks a submitted `kicad_pcb`
-> board, `IfcOpenShell` reads a submitted `ifc_file` model, `OpenDSS` solves a submitted `opendss_circuit` script and `MODFLOW 6` runs a submitted `modflow_model` file set and `JSBSim` integrates a submitted `jsbsim_aircraft`. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
+> board, `IfcOpenShell` reads a submitted `ifc_file` model, `OpenDSS` solves a submitted `opendss_circuit` script and `MODFLOW 6` runs a submitted `modflow_model` file set `JSBSim` integrates a submitted `jsbsim_aircraft` and `OCCT` reads a submitted `occt_step` exchange file; `OpenSees` and `DWSIM` refuse a job because their only entry point is an in-process API call. See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This matrix defines the integration status, primary capabilities, execution model, input/output data formats, and resource limits for all open-source engineering engines within AtlasCAD.
 
@@ -27,7 +27,7 @@ This matrix defines the integration status, primary capabilities, execution mode
 | **truck** | Mechanical CAD | Parametric B-Rep solid modeling, booleans, tessellation | In-Process (Rust) | JSON, Part B-Rep | Triangulated Mesh, STL | Standard RAM | **BUILT-IN / TESTED** |
 | **Built-in CAE** | Mechanical CAE | Voxel & tetrahedral FEA, linear static, modal, thermal | In-Process (Rust) | Triangulated Mesh, Material | Stress/Displacement Fields | Multi-threaded | **BUILT-IN / TESTED** |
 | **Built-in CAM** | Manufacturing | 3-axis CNC contouring, pocketing, facing, toolpath simulation | In-Process (Rust) | 2D Profile / Mesh, Tool Library | G-code (LinuxCNC, GRBL, Mach3) | Fast stack | **BUILT-IN / TESTED** |
-| **Open CASCADE (OCCT)**| Mechanical CAD | STEP AP242, IGES exchange, advanced fillets, curvature | C ABI / CLI worker | STEP, IGES, BREP | STEP, IGES, STL, glTF | Configurable | **BENCHMARK ADAPTER** |
+| **Open CASCADE (OCCT)**| Mechanical CAD | STEP AP242, IGES exchange, advanced fillets, curvature | C ABI / CLI worker | STEP, IGES, BREP | STEP, IGES, STL, glTF | Configurable | **BENCHMARK ADAPTER + job execution** (`occt_step`) |
 | **Gmsh** | Multiphysics Mesh | 2D/3D Delaunay, frontal tetrahedral mesh generation | Process-Isolated Subprocess | STEP, GEO, STL | MSH, VTK, INP | 4 Cores, 8 GB | **BENCHMARK ADAPTER + JOB EXECUTION** (`gmsh_geo_mesh`) |
 | **CalculiX (`ccx`)** | Structural FEA | Non-linear static, dynamic contact, cyclic plasticity | Process-Isolated Subprocess | CalculiX `.inp` | FRD, DAT, VTK | 8 Cores, 16 GB | **BENCHMARK ADAPTER + job execution** (`calculix_input_deck`) |
 | **OpenFOAM** | Fluid Dynamics (CFD)| Incompressible/compressible Navier-Stokes, k-epsilon turbulence | Process-Isolated Subprocess | BlockMesh/SnappyHexMesh Case | OpenFOAM field data, VTK | Multi-core MPI | **BENCHMARK ADAPTER + job execution** (`openfoam_case`) |

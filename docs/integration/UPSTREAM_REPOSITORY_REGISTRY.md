@@ -17,7 +17,7 @@
 | **truck** | `https://github.com/ricosjp/truck` | `0.6.0` (`78d699b`) | Rust | Apache-2.0 | Pure Rust crate in workspace | **BUILT-IN / TESTED** |
 | **cad-cae** | Internal / AtlasCAD | `0.1.0` | Apache-2.0 / MIT | Rust | In-process native solver | **BUILT-IN / TESTED** |
 | **cad-cam** | Internal / AtlasCAD | `0.1.0` | Apache-2.0 / MIT | Rust | In-process native toolpath | **BUILT-IN / TESTED** |
-| **occt** | `https://github.com/Open-Cascade-SAS/OCCT` | `7.8.0` | C++ | LGPL-2.1 w/ exception | C ABI / CLI worker service | **BENCHMARK ADAPTER** |
+| **occt** | `https://github.com/Open-Cascade-SAS/OCCT` | `7.8.0` | C++ | LGPL-2.1 w/ exception | C ABI / CLI worker service | **BENCHMARK ADAPTER + job execution** (`occt_step`) |
 | **solvespace** | `https://github.com/solvespace/solvespace` | `v3.1` | C++ | GPL-3.0 | Process-isolated CLI worker | **NO ADAPTER** |
 | **manifold** | `https://github.com/elalish/manifold` | `v2.5.1` | C++ | Apache-2.0 | C ABI / WASM module | **RESEARCHED** |
 | **gmsh** | `https://gitlab.onelab.info/gmsh/gmsh` | `4.13.1` | C++ | GPL-2.0+ | Process-isolated CLI adapter | **BENCHMARK ADAPTER** |

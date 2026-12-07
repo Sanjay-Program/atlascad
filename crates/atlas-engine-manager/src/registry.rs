@@ -98,15 +98,15 @@ mod tests {
         );
 
         // An engine with no job entry point still refuses with the generic message.
-        let occt = EngineJobRequest {
+        let opensees = EngineJobRequest {
             job_id: "test-job-2".to_string(),
-            engine_id: EngineId::new("occt"),
+            engine_id: EngineId::new("opensees"),
             job_type: Some("steady_state".to_string()),
             model_revision: 1,
             parameters: serde_json::json!({}),
             timeout_seconds: 30,
         };
-        let error = match mgr.execute_job(&occt) {
+        let error = match mgr.execute_job(&opensees) {
             Ok(_) => return Err("a job without an adapter must fail".into()),
             Err(error) => error,
         };

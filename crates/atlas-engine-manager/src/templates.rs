@@ -22,12 +22,13 @@
 
 use crate::execution::{
     CANTERA_JOB_TYPE, ENERGYPLUS_JOB_TYPE, EPANET_JOB_TYPE, GMSH_JOB_TYPE, IFC_JOB_TYPE,
-    JSBSIM_JOB_TYPE, KICAD_JOB_TYPE, MODFLOW_JOB_TYPE, MUJOCO_JOB_TYPE, OPENDSS_JOB_TYPE,
-    OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE, SWMM_JOB_TYPE,
+    JSBSIM_JOB_TYPE, KICAD_JOB_TYPE, MODFLOW_JOB_TYPE, MUJOCO_JOB_TYPE, OCCT_JOB_TYPE,
+    OPENDSS_JOB_TYPE, OPENFOAM_JOB_TYPE, OPENVSP_JOB_TYPE, PANDAPOWER_JOB_TYPE, RDKIT_JOB_TYPE,
+    SWMM_JOB_TYPE,
 };
 use crate::{
-    cantera, energyplus, epanet, ifcopenshell, jsbsim, kicad, modflow, mujoco, opendss, openfoam,
-    pandapower, rdkit, swmm,
+    cantera, energyplus, epanet, ifcopenshell, jsbsim, kicad, modflow, mujoco, occt, opendss,
+    openfoam, pandapower, rdkit, swmm,
 };
 use serde::Serialize;
 
@@ -48,6 +49,7 @@ const SUPPORTED_TEMPLATES: &[&str] = &[
     MODFLOW_JOB_TYPE,
     JSBSIM_JOB_TYPE,
     OPENDSS_JOB_TYPE,
+    OCCT_JOB_TYPE,
 ];
 
 /// The document's axis-aligned bounds, in millimetres.
@@ -165,6 +167,7 @@ pub fn template(
         OPENDSS_JOB_TYPE => Ok(opendss_circuit()),
         MODFLOW_JOB_TYPE => Ok(modflow_model()),
         JSBSIM_JOB_TYPE => Ok(jsbsim_aircraft()),
+        OCCT_JOB_TYPE => Ok(occt_step()),
         other => Err(TemplateError::Unsupported(other.to_string())),
     }
 }
@@ -515,6 +518,29 @@ pub fn jsbsim_aircraft() -> Template {
                 .to_string(),
             "A CAD solid has no mass, surfaces or engines, so the file is a verified starting \
              point, not a model of the active document."
+                .to_string(),
+        ],
+    }
+}
+
+/// The STEP file the OCCT adapter reads back: the same holed box its boolean benchmark cuts.
+#[must_use]
+pub fn occt_step() -> Template {
+    Template {
+        engine_id: "occt",
+        job_type: OCCT_JOB_TYPE,
+        source: "adapter_case",
+        parameters: vec![TemplateParameter {
+            name: "step",
+            text: occt::STEP_FIXTURE.to_string(),
+        }],
+        notes: vec![
+            "This is the file the OCCT adapter is checked with: a 40 × 30 × 20 mm box with an \
+             r = 6 mm through-hole, written by OCCT's own STEP writer, so reading it back must \
+             return the same 21 738.053 mm³ volume."
+                .to_string(),
+            "It is an exchange file, not a translation of the active document: a solid carries no \
+             B-rep file until it is exported."
                 .to_string(),
         ],
     }

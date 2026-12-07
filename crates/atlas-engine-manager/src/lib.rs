@@ -8,9 +8,10 @@
 //! separate process: CalculiX (and the document solve built on the Gmsh mesh), ngspice, Gmsh,
 //! pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS,
 //! SWMM, JSBSim, OpenFOAM, SU2, EnergyPlus, OpenVSP, KiCad, DWSIM. Job execution through
-//! `/api/engines/run` is wired for engines with a general entry point: `ngspice` runs a submitted
-//! SPICE deck in batch mode and returns the solver's own log. Every other engine refuses with the
-//! supported job types instead of a synthesized result.
+//! `/api/engines/run` is wired for the nineteen engines with a general entry point: `ngspice` runs a
+//! submitted SPICE deck in batch mode and returns the solver's own log, and, for example,
+//! `opendss` a submitted `.dss` circuit and `occt` a submitted STEP exchange file. Every other
+//! engine refuses with the supported job types instead of a synthesized result.
 
 pub mod adapters;
 pub mod calculix;

@@ -3888,7 +3888,7 @@ fn job_templates_come_from_the_active_document() -> Result<(), Box<dyn std::erro
 #[test]
 fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::Error>> {
     use atlas_engine_manager::{
-        cantera, epanet, ifcopenshell, jsbsim, kicad, modflow, mujoco, opendss, openfoam,
+        cantera, epanet, ifcopenshell, jsbsim, kicad, modflow, mujoco, occt, opendss, openfoam,
         pandapower, rdkit, swmm,
     };
     let (_dir, _path, handle) = fixture("library_jobs", [40.0, 30.0, 10.0])?;
@@ -3908,6 +3908,7 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
         ("opendss_circuit", "opendss"),
         ("modflow_model", "modflow"),
         ("jsbsim_aircraft", "jsbsim"),
+        ("occt_step", "occt"),
     ] {
         let body = format!(r#"{{"job_type":"{job_type}"}}"#);
         let template = post(addr, "/api/engines/job-template", &body)?;
@@ -4009,6 +4010,60 @@ fn library_engine_jobs_run_submitted_input() -> Result<(), Box<dyn std::error::E
             r#"{"engine_id":"jsbsim","job_type":"jsbsim_aircraft","parameters":{"aircraft":"<aircraft/>"}}"#,
         )?;
         assert_eq!(rejected.status, 400);
+    }
+
+    if occt::available().is_some() {
+        let template = post(
+            addr,
+            "/api/engines/job-template",
+            r#"{"job_type":"occt_step"}"#,
+        )?;
+        let template = json(&template)?;
+        let step = template["parameters"]["step"].as_str().ok_or("step")?;
+        assert!(step.starts_with("ISO-10303-21;"), "{step:.40}");
+        let request_body = serde_json::json!({
+            "engine_id": "occt",
+            "job_type": "occt_step",
+            "parameters": { "step": step }
+        });
+        let run = post(addr, "/api/engines/run", &request_body.to_string())?;
+        let text = String::from_utf8_lossy(&run.body).into_owned();
+        assert_eq!(run.status, 200, "{text}");
+        let run = json(&run)?;
+        assert_eq!(run["metrics"]["solids"], 1, "{text}");
+        assert_eq!(run["metrics"]["valid_solid"], true, "{text}");
+        let volume = run["metrics"]["volume_mm3"].as_f64().ok_or("volume")?;
+        let expected = 40.0 * 30.0 * 20.0 - std::f64::consts::PI * 36.0 * 20.0;
+        assert!(
+            (volume - expected).abs() / expected < 1e-9,
+            "{volume} mm³ against {expected} mm³"
+        );
+        // Text that is not an exchange file is refused before the kernel starts.
+        let rejected = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"occt","job_type":"occt_step","parameters":{"step":"{\"model\": 1}"}}"#,
+        )?;
+        assert_eq!(rejected.status, 400);
+        let rejected = json(&rejected)?;
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("ISO-10303-21")),
+            "{rejected}"
+        );
+        // A syntactically broken exchange file is the reader's own rejection.
+        let broken = post(
+            addr,
+            "/api/engines/run",
+            r#"{"engine_id":"occt","job_type":"occt_step","parameters":{"step":"ISO-10303-21;\nHEADER;\nDATA;\n#1 = ;\nENDSEC;\nEND-ISO-10303-21;\n"}}"#,
+        )?;
+        assert_eq!(
+            broken.status,
+            422,
+            "{}",
+            String::from_utf8_lossy(&broken.body)
+        );
     }
 
     // A network that is not a network is refused before any interpreter starts.
@@ -4702,6 +4757,7 @@ fn engines_ecosystem_api() -> Result<(), Box<dyn std::error::Error>> {
             "modflow",
             "mujoco",
             "ngspice",
+            "occt",
             "opendss",
             "openfoam",
             "openvsp",

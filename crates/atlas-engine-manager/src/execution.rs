@@ -14,20 +14,21 @@
 //! running `ngspice`, `ccx`, `gmsh`, `SU2_CFD`, `energyplus` or `vspscript` on the same files by
 //! hand.
 //!
-//! Ten library engines have a general *data* entry point instead of a program: pandapower takes a
-//! JSON network, EPANET and SWMM take their own `.inp` model files, RDKit takes a SMILES string,
+//! Eleven library engines have a general *data* entry point instead of a program: pandapower takes
+//! a JSON network, EPANET and SWMM take their own `.inp` model files, RDKit takes a SMILES string,
 //! OpenFOAM takes a whole case directory (a map of relative path to file text), MuJoCo takes an
-//! MJCF model, Cantera a mixture specification, IfcOpenShell an IFC file, OpenDSS a `.dss` script
-//! and MODFLOW 6 a file set; KiCad is a binary whose input is the board file itself. Those jobs
-//! carry a network, a case, a model, a board, a circuit or a molecule, never code, and the engine's
-//! own parser decides whether the input describes one. It is behind the same defences as
+//! MJCF model, Cantera a mixture specification, IfcOpenShell an IFC file, OpenDSS a `.dss` script,
+//! MODFLOW 6 a file set and OCCT a STEP exchange file; KiCad is a binary whose input is the board
+//! file itself. Those jobs carry a network, a case, a model, a board, a circuit, an exchange file
+//! or a molecule, never code, and the engine's own parser decides whether the input describes
+//! one. It is behind the same defences as
 //! every other studio endpoint (a same-origin check, plus a token when the studio is not on
 //! loopback). Every other engine answers with an explicit refusal naming the supported job types,
 //! never with a synthesized result.
 
 use crate::{
     calculix, cantera, energyplus, epanet, gmsh, ifcopenshell, jsbsim, kicad, modflow, mujoco,
-    ngspice, opendss, openfoam, openvsp, pandapower, rdkit, su2, swmm,
+    ngspice, occt, opendss, openfoam, openvsp, pandapower, rdkit, su2, swmm,
 };
 use cad_engineering::engine::{EngineJobRequest, EngineJobResult};
 use serde_json::{Value, json};
@@ -70,8 +71,12 @@ pub const OPENDSS_JOB_TYPE: &str = "opendss_circuit";
 pub const MODFLOW_JOB_TYPE: &str = "modflow_model";
 /// Job type that submits a JSBSim aircraft and integrates it.
 pub const JSBSIM_JOB_TYPE: &str = "jsbsim_aircraft";
+/// Job type that submits a STEP exchange file and reads it with OCCT.
+pub const OCCT_JOB_TYPE: &str = "occt_step";
 /// Largest deck accepted; a deck is solved in one batch run, so a runaway file is refused early.
 pub const MAX_NETLIST_BYTES: usize = 256 * 1024;
+/// Largest STEP file accepted: an exchange file carries the B-rep itself, not a reference to it.
+pub const MAX_STEP_BYTES: usize = 4 * 1024 * 1024;
 /// Longest solver log echoed back; the whole log of a large sweep is not useful over HTTP.
 pub const MAX_LOG_BYTES: usize = 64 * 1024;
 
@@ -221,6 +226,11 @@ const JSBSIM_AIRCRAFT_PARAMETER: &[JobParameter] = &[JobParameter {
     label: "A JSBSim aircraft configuration file (`<fdm_config name=\"…\">`)",
     required: true,
 }];
+const STEP_FILE_PARAMETER: &[JobParameter] = &[JobParameter {
+    name: "step",
+    label: "A STEP exchange file (ISO-10303-21, `.step`)",
+    required: true,
+}];
 
 /// The job an engine's adapter accepts, `None` when it has no job adapter.
 #[must_use]
@@ -298,6 +308,10 @@ pub fn contract(engine_id: &str) -> Option<JobContract> {
             job_type: JSBSIM_JOB_TYPE,
             parameters: JSBSIM_AIRCRAFT_PARAMETER,
         }),
+        "occt" => Some(JobContract {
+            job_type: OCCT_JOB_TYPE,
+            parameters: STEP_FILE_PARAMETER,
+        }),
         _ => None,
     }
 }
@@ -324,6 +338,7 @@ pub fn supported_job_types(engine_id: &str) -> &'static [&'static str] {
         "opendss" => &[OPENDSS_JOB_TYPE],
         "modflow" => &[MODFLOW_JOB_TYPE],
         "jsbsim" => &[JSBSIM_JOB_TYPE],
+        "occt" => &[OCCT_JOB_TYPE],
         _ => &[],
     }
 }
@@ -353,6 +368,7 @@ pub fn execute(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError
         "opendss" => execute_opendss(req),
         "modflow" => execute_modflow(req),
         "jsbsim" => execute_jsbsim(req),
+        "occt" => execute_occt(req),
         other => {
             let supported = supported_job_types(other);
             let detail = if supported.is_empty() {
@@ -1023,6 +1039,16 @@ fn submitted_text<'a>(
     name: &str,
     what: &str,
 ) -> Result<&'a str, ExecutionError> {
+    submitted_text_with_limit(req, name, what, MAX_NETLIST_BYTES)
+}
+
+/// The submitted text under `name`, refused when it is missing, empty or beyond `limit` bytes.
+fn submitted_text_with_limit<'a>(
+    req: &'a EngineJobRequest,
+    name: &str,
+    what: &str,
+    limit: usize,
+) -> Result<&'a str, ExecutionError> {
     let text = req
         .parameters
         .get(name)
@@ -1037,9 +1063,9 @@ fn submitted_text<'a>(
             "parameters.{name} is empty: there is nothing to run"
         )));
     }
-    if text.len() > MAX_NETLIST_BYTES {
+    if text.len() > limit {
         return Err(ExecutionError::Invalid(format!(
-            "parameters.{name} is {} bytes; the limit is {MAX_NETLIST_BYTES}",
+            "parameters.{name} is {} bytes; the limit is {limit}",
             text.len()
         )));
     }
@@ -1814,6 +1840,62 @@ fn execute_opendss(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionE
     })
 }
 
+fn execute_occt(req: &EngineJobRequest) -> Result<EngineJobResult, ExecutionError> {
+    expect_job_type(req, "occt", OCCT_JOB_TYPE)?;
+    let step = submitted_text_with_limit(
+        req,
+        "step",
+        "the STEP exchange file to read",
+        MAX_STEP_BYTES,
+    )?;
+    if !occt::is_step(step) {
+        return Err(ExecutionError::Invalid(
+            "parameters.step is not a STEP exchange file: it must start with `ISO-10303-21;` and \
+             end with `END-ISO-10303-21;`"
+                .to_string(),
+        ));
+    }
+
+    require_installed(
+        "occt",
+        occt::available().map(|(python, _)| python),
+        "set ATLAS_PYTHON to an interpreter with pythonocc-core installed",
+    )?;
+    let timeout = Duration::from_secs(req.timeout_seconds.clamp(5, 600));
+    let run = occt::run_step_model(step, timeout).map_err(ExecutionError::SolverFailed)?;
+
+    let mut warnings = Vec::new();
+    if run.solids > 1 {
+        warnings.push(format!(
+            "the file holds {} solids: their properties are summed rather than reported per body",
+            run.solids
+        ));
+    }
+
+    Ok(EngineJobResult {
+        job_id: req.job_id.clone(),
+        engine_id: req.engine_id.clone(),
+        success: true,
+        elapsed_ms: run.elapsed_ms,
+        output: json!({
+            "job_type": OCCT_JOB_TYPE,
+            "solver_version": run.solver_version,
+            "executable": run.executable,
+            "file_bytes": run.file_bytes,
+            "roots": run.roots,
+            "solids": run.solids,
+            "valid_solid": run.valid_solid,
+            "volume_mm3": run.volume_mm3,
+            "area_mm2": run.area_mm2,
+            "centroid_mm": run.centroid_mm,
+            "bounds_mm": run.bounds_mm,
+        }),
+        error_message: None,
+        warnings,
+        provenance_hash: run.provenance_hash,
+    })
+}
+
 /// Warnings a library engine's own stdout raised: truncated, or silent when nothing came back.
 fn log_warnings(log: &str) -> Vec<String> {
     if log.len() > MAX_LOG_BYTES {
@@ -2049,9 +2131,20 @@ mod tests {
             contract("openvsp").is_some_and(|c| c.parameters[0].required),
             "the script is required"
         );
-        assert!(contract("occt").is_none());
+        assert_eq!(
+            contract("occt").map(|c| c.parameters.len()),
+            Some(1),
+            "an exchange file is a single file"
+        );
         assert!(
-            supported_job_types("occt").is_empty(),
+            contract("occt")
+                .is_some_and(|c| c.parameters[0].name == "step" && c.parameters[0].required),
+            "the STEP file is required"
+        );
+        // OpenSees' only entry point is an API call, so it has no job adapter to advertise.
+        assert!(contract("opensees").is_none());
+        assert!(
+            supported_job_types("opensees").is_empty(),
             "an engine without a job adapter must not advertise a job type"
         );
         Ok(())
@@ -2059,12 +2152,20 @@ mod tests {
 
     #[test]
     fn an_engine_without_a_job_adapter_refuses() -> Result<(), String> {
-        match execute(&request("occt", Some("steady_state"), json!({}))) {
+        match execute(&request("opensees", Some("steady_state"), json!({}))) {
             Err(ExecutionError::Unsupported(message)) => {
                 assert!(message.contains("no execution adapter"), "{message}");
-                assert!(message.contains("occt"), "{message}");
+                assert!(message.contains("opensees"), "{message}");
             }
             other => return Err(format!("expected an explicit refusal, got {other:?}")),
+        }
+        // OCCT now has an adapter for exchange files; another job type must name what it does
+        // support rather than running something else.
+        match execute(&request("occt", Some("boolean_volume"), json!({}))) {
+            Err(ExecutionError::Unsupported(message)) => {
+                assert!(message.contains(OCCT_JOB_TYPE), "{message}");
+            }
+            other => return Err(format!("expected an unsupported job type, got {other:?}")),
         }
         // CalculiX now has an adapter, but only for whole input decks; another job type must
         // still name what it does support rather than running something else.
@@ -2998,6 +3099,58 @@ mod tests {
         assert!(
             run.output["final_altitude_ft"].as_f64().ok_or("altitude")? < jsbsim::JOB_ALTITUDE_FT
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_step_file_is_read_and_anything_else_is_refused() -> Result<(), String> {
+        // Not an exchange file at all: refused before anything is looked for.
+        match execute(&request(
+            "occt",
+            Some(OCCT_JOB_TYPE),
+            json!({ "step": "{\"model\": 1}" }),
+        )) {
+            Err(ExecutionError::Invalid(message)) => {
+                assert!(message.contains("ISO-10303-21"), "{message}")
+            }
+            other => return Err(format!("expected a STEP refusal, got {other:?}")),
+        }
+        if occt::available().is_none() {
+            eprintln!("SKIP: pythonocc-core is not importable in this environment");
+            return Ok(());
+        }
+        // An exchange file whose entity is not STEP syntax is the reader's own rejection.
+        match execute(&request(
+            "occt",
+            Some(OCCT_JOB_TYPE),
+            json!({ "step": "ISO-10303-21;\nHEADER;\nDATA;\n#1 = ;\nENDSEC;\nEND-ISO-10303-21;\n" }),
+        )) {
+            Err(ExecutionError::SolverFailed(message)) => {
+                assert!(message.contains("rejected"), "{message}")
+            }
+            other => return Err(format!("expected a reader rejection, got {other:?}")),
+        }
+
+        let run = execute(&request(
+            "occt",
+            Some(OCCT_JOB_TYPE),
+            json!({ "step": occt::STEP_FIXTURE }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(run.output["job_type"], OCCT_JOB_TYPE);
+        assert_eq!(run.output["solids"], 1);
+        assert_eq!(run.output["valid_solid"], true);
+        let volume = run.output["volume_mm3"].as_f64().ok_or("volume")?;
+        let expected = 40.0 * 30.0 * 20.0 - std::f64::consts::PI * 36.0 * 20.0;
+        let error_percent = (volume - expected).abs() / expected * 100.0;
+        assert!(error_percent < 1e-9, "{volume} mm³ against {expected} mm³");
+        let again = execute(&request(
+            "occt",
+            Some(OCCT_JOB_TYPE),
+            json!({ "step": occt::STEP_FIXTURE }),
+        ))
+        .map_err(|error| error.to_string())?;
+        assert_eq!(run.provenance_hash, again.provenance_hash);
         Ok(())
     }
 

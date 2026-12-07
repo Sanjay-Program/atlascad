@@ -26,8 +26,8 @@ with its mesh, `energyplus` a submitted `energyplus_case` with an optional weath
 model, `rdkit` an `rdkit_smiles` molecule, `openfoam` an `openfoam_case` (a whole case directory),
 `mujoco` a `mujoco_model` MJCF, `cantera` a `cantera_mixture`, `kicad` a `kicad_pcb` board and
 `ifcopenshell` an `ifc_file` model, `opendss` an `opendss_circuit` script, `modflow` a
-`modflow_model` file set and `jsbsim` a `jsbsim_aircraft` configuration. The other engines refuse
-with `501` and name the job types they support.
+`modflow_model` file set, `jsbsim` a `jsbsim_aircraft` configuration and `occt` an `occt_step`
+exchange file. The other engines refuse with `501` and name the job types they support.
 
 ## Researched, not integrated
 

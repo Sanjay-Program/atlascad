@@ -8,7 +8,9 @@
 > (ngspice `spice_netlist`, CalculiX `calculix_input_deck`, Gmsh `gmsh_geo_mesh`, SU2 `su2_config`,
 > EnergyPlus `energyplus_case`, OpenVSP `openvsp_script`) and for the engines whose own data
 > format is the entry point (pandapower `pandapower_network`, EPANET `epanet_inp`, SWMM `swmm_inp`,
-> RDKit `rdkit_smiles`).
+> RDKit `rdkit_smiles`, OpenFOAM `openfoam_case`, MuJoCo `mujoco_model`, Cantera `cantera_mixture`,
+> KiCad `kicad_pcb`, IfcOpenShell `ifc_file`, OpenDSS `opendss_circuit`, MODFLOW `modflow_model`,
+> JSBSim `jsbsim_aircraft` and OCCT `occt_step`).
 > See [`INTEGRATION_PROGRESS.md`](INTEGRATION_PROGRESS.md).
 
 This registry catalogs the primary upstream open-source projects evaluated and integrated into the AtlasCAD unified engineering ecosystem. Every project is audited for license compatibility, technical architecture, and integration boundaries.
@@ -20,7 +22,7 @@ This registry catalogs the primary upstream open-source projects evaluated and i
 | Project | Canonical GitHub / Upstream URL | Pinned Release / Commit | License | Primary Language | Purpose in AtlasCAD | Integration Method | Integration Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **truck** | `github.com/ricosjp/truck` | `0.6.0` (commit `78d699b`) | Apache-2.0 | Rust | Pure-Rust B-Rep geometry and topology modeling kernel | Native Rust dependency & workspace patches | **BUILT-IN / TESTED** |
-| **Open CASCADE Technology (OCCT)** | `github.com/Open-CASCADE-Store/opencascade-classic` / `dev.opencascade.org` | `7.8.0` | LGPL-2.1 w/ exception | C++ | Advanced B-Rep, STEP AP203/214/242, IGES exchange, boolean operations | C ABI / CLI worker service | **BENCHMARK ADAPTER** |
+| **Open CASCADE Technology (OCCT)** | `github.com/Open-CASCADE-Store/opencascade-classic` / `dev.opencascade.org` | `7.8.0` | LGPL-2.1 w/ exception | C++ | Advanced B-Rep, STEP AP203/214/242, IGES exchange, boolean operations | C ABI / CLI worker service | **BENCHMARK ADAPTER + job execution** (`occt_step`) |
 | **SolveSpace** | `github.com/solvespace/solvespace` | `v3.1` | GPL-3.0 | C++ | 2D/3D geometric constraint solver engine | Process-isolated CLI / IPC worker | **NO ADAPTER** |
 | **Manifold** | `github.com/elalish/manifold` | `v2.5.1` | Apache-2.0 | C++ | Guaranteed watertight mesh boolean operations | C ABI / WASM module | **RESEARCHED** |
 | **Gmsh** | `gitlab.onelab.info/gmsh/gmsh` / `github.com/nschloe/gmsh` | `4.13.1` | GPL-2.0+ | C++ | Automated 2D/3D finite element mesh generation | Process-isolated CLI adapter | **BENCHMARK ADAPTER** |

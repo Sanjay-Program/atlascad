@@ -13,7 +13,7 @@ submitted solver input through `/api/engines/run`. The `State` column below reco
 | `truck` | `github.com/ricosjp/truck` | `0.6.0` (`78d699b`) | Apache-2.0 | **Vendored and built**; powers `cad-kernel-truck` |
 | `calculix` | `github.com/Dhondtguido/CalculiX` | 2.23 (conda-forge build) | GPL-2.0 | **Benchmark adapter**; real tension-bar run, 0.404% vs theory |
 | `ngspice` | `github.com/ngspice/ngspice` | 41 (conda-forge build) | BSD-3-Clause / LGPL | **Benchmark adapter**; real RC transient, 0.0101% vs theory |
-| `openfoam`, `su2`, `gmsh`, `pandapower`, `opendss`, `ifcopenshell`, `mujoco`, `openvsp`, `epanet`, `energyplus`, `kicad`, `dwsim` | see [`UPSTREAM_REPOSITORY_REGISTRY.md`](UPSTREAM_REPOSITORY_REGISTRY.md) | as pinned there | as recorded there | **Benchmark adapters**; each runs the real solver through `/api/engines/benchmark` and is compared with an independent reference (see `docs/validation/ENGINE_BENCHMARKS.md`) |
+| `openfoam`, `su2`, `gmsh`, `pandapower`, `opendss`, `occt`, `ifcopenshell`, `mujoco`, `openvsp`, `epanet`, `energyplus`, `kicad`, `modflow`, `jsbsim`, `dwsim` | see [`UPSTREAM_REPOSITORY_REGISTRY.md`](UPSTREAM_REPOSITORY_REGISTRY.md) | as pinned there | as recorded there | **Benchmark adapters**; each runs the real solver through `/api/engines/benchmark` and is compared with an independent reference (see `docs/validation/ENGINE_BENCHMARKS.md`) |
 
 ## Gate definitions (not yet applied to the provenance-only engines)
 

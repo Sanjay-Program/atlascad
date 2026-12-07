@@ -126,7 +126,7 @@ Notes:
 ## Job execution through `/api/engines/run`
 
 Benchmarks answer "can the engine run the case AtlasCAD ships with it"; `/api/engines/run` answers
-"run this job". Eighteen engines have a general job adapter, six through the batch entry point their own
+"run this job". Nineteen engines have a general job adapter, six through the batch entry point their own
 solver provides: `ngspice` with `job_type: "spice_netlist"` carrying a SPICE deck in
 `parameters.netlist`, `calculix` with `job_type: "calculix_input_deck"` carrying an `*INP` deck in
 `parameters.input_deck`, `gmsh` with `job_type: "gmsh_geo_mesh"` carrying a `.geo` script in
@@ -137,7 +137,7 @@ carrying an `epJSON` case and an optional weather file, and `openvsp` with
 run as `ngspice -b`, `ccx`, `gmsh -nt 1 -3 -format msh2`, `SU2_CFD`, `energyplus` or `vspscript`. The
 response carries the solver's own exit code, its log and the files the run wrote.
 
-Twelve engines take their own data format rather than program text: `pandapower` with
+Thirteen engines take their own data format rather than program text: `pandapower` with
 `job_type: "pandapower_network"` carrying a JSON network of buses, external grids, lines and loads;
 `epanet` with `job_type: "epanet_inp"` and `swmm` with `job_type: "swmm_inp"` carrying those
 engines' own `.inp` models; `rdkit` with `job_type: "rdkit_smiles"` carrying a SMILES string;
@@ -148,7 +148,8 @@ to hold fixed, `ifcopenshell` with `job_type: "ifc_file"` carrying an IFC STEP f
 `job_type: "kicad_pcb"` carrying a board, which its binary checks directly, and `opendss` with
 `job_type: "opendss_circuit"` carrying a `.dss` script, and `modflow` with `job_type:
 "modflow_model"` carrying a MODFLOW 6 file set, and `jsbsim` with `job_type: "jsbsim_aircraft"`
-carrying an aircraft configuration file. Each is written to
+carrying an aircraft configuration file, and `occt` with `job_type: "occt_step"` carrying a STEP
+exchange file. Each is written to
 a private file (or, for OpenFOAM, a private directory) and handed to the engine, so the job carries
 a network, a case, a model, a board or a molecule and never code.
 
@@ -160,7 +161,7 @@ Measured 2026-12-05 on ngspice 41:
 | The same deck again | Same digest and same solved values |
 | Unknown subcircuit (`X1 out 0 nope`) | `422`, `solver_failed`, exit code 1, `Error: unknown subckt: x1 out 0 nope` |
 | Deck absent or over 256 KiB | `400`, `bad_request`, before any solver starts |
-| `occt` (no job adapter) | `501`, `unavailable`, `no execution adapter is installed for \`occt\`` |
+| `opensees` (no job adapter) | `501`, `unavailable`, `no execution adapter is installed for \`opensees\`` |
 
 Measured 2026-12-05 on CalculiX 2.23:
 
@@ -352,6 +353,20 @@ Measured 2026-12-07 on MODFLOW 6 6.8.1 (FloPy 3.12.0):
 The submitted files are exactly the text `mf6` reads from disk, and the heads come back from the
 head file the solver wrote, not from a recomputation.
 
+Measured 2026-12-07 on OCCT 8.0.1.2 (pythonocc-core):
+
+| Job | Result |
+| --- | --- |
+| The adapter's holed box exported to AP214 STEP by OCCT's own writer (19,028 bytes, 434 entities), submitted as `occt_step` | `status: completed`, 323–464 ms, 1 root transferred, 1 solid, `BRepCheck_Analyzer` valid, volume 21,738.05328941527 mm³ against `a·b·c − πr²h` = 21,738.053289415348 mm³ (3.5 × 10⁻¹³ %), area 5,727.7875658031335 mm² against 5,727.787565803085 mm² (8.4 × 10⁻¹³ %), centroid (19.99999999999998, 14.999999999999996, 10.0) mm, bounds the 40 × 30 × 20 mm envelope OCCT's `Bnd_Box` reports, `fnv1a64-11772fd6ff1b59cb` |
+| The same file again | Same digest and same properties |
+| Text without the `ISO-10303-21;` … `END-ISO-10303-21;` envelope | `400`, `bad_request`: there is no exchange file to read |
+| A file whose data section holds `#1 = ;` | `422`, `solver_failed`, OCCT's reader reporting a failure status |
+
+The file is written to a private directory and read by OCCT's own `STEPControl_Reader`, so the
+kernel's reader decides what is a model; the volume, area and centroid are its geometric-properties
+results on the transferred shape, not a recomputation. `Bnd_Box` returns its bounds with a
+1 × 10⁻⁷ mm gap, which is the box's own convention for a shape's envelope.
+
 Measured 2026-12-06 on OpenDSSDirect 0.9.4:
 
 | Job | Result |
@@ -388,6 +403,6 @@ trust when this page and it disagree.
 Every registry entry has a benchmark adapter, so there is no engine without a measured row. What is
 still unmeasured: memory ceilings and hardware-GPU frame times (the headless frame-time figure on
 SwiftShader is recorded in PR-009 of the remediation backlog), a second independent reference for
-the CalculiX document solve, and job execution for OpenSees, OCCT and DWSIM, whose only entry
+the CalculiX document solve, and job execution for OpenSees and DWSIM, whose only entry
 point is an API call: a job would have to be code run inside the process that owns the session, not
-a file the solver reads, so those three refuse with `501` and name no job type they cannot honour.
+a file the solver reads, so those two refuse with `501` and name no job type they cannot honour.

@@ -10,7 +10,7 @@ they have been replaced with the measured state below.
 | --- | --- |
 | **VERIFIED (built-in)** | AtlasCAD's own code runs the case and a workspace test or the live demo asserts the result. |
 | **BENCHMARK ADAPTER** | A real installed solver is executed for a deterministic benchmark through `/api/engines/benchmark` and `/api/engines/health`; the solver's own output is parsed. That is the binary itself for CalculiX, ngspice, Gmsh, OpenFOAM, SU2, EnergyPlus, OpenVSP and KiCad, and a separate interpreter running the pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM or JSBSim library for
-those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), `su2` a submitted configuration plus the mesh it names (`su2_config`), `energyplus` a submitted `epJSON` case with an optional weather file (`energyplus_case`), and `openvsp` a submitted AngelScript (`openvsp_script`). Eight library engines take submitted data rather than a program: `pandapower` a JSON network (`pandapower_network`), `epanet` and `swmm` their own `.inp` models (`epanet_inp`, `swmm_inp`), `rdkit` a SMILES string (`rdkit_smiles`), `openfoam` a whole case directory as a map of case-relative path to file text (`openfoam_case`), `mujoco` an MJCF model (`mujoco_model`), `cantera` a mixture specification (`cantera_mixture`) and `ifcopenshell` an IFC file (`ifc_file`); `kicad` is a binary whose input is the board file itself (`kicad_pcb`); `opendss` takes its own command script (`opendss_circuit`). Every other job type refuses with `501` and names what is supported. |
+those twelve. Job execution through `/api/engines/run` is wired only where an adapter has a general entry point: `ngspice` runs a submitted SPICE deck (`spice_netlist`), `calculix` a submitted `*INP` deck (`calculix_input_deck`), `gmsh` a submitted `.geo` script (`gmsh_geo_mesh`), `su2` a submitted configuration plus the mesh it names (`su2_config`), `energyplus` a submitted `epJSON` case with an optional weather file (`energyplus_case`), and `openvsp` a submitted AngelScript (`openvsp_script`). Thirteen engines take submitted data rather than a program: `pandapower` a JSON network (`pandapower_network`), `epanet` and `swmm` their own `.inp` models (`epanet_inp`, `swmm_inp`), `rdkit` a SMILES string (`rdkit_smiles`), `openfoam` a whole case directory as a map of case-relative path to file text (`openfoam_case`), `mujoco` an MJCF model (`mujoco_model`), `cantera` a mixture specification (`cantera_mixture`), `ifcopenshell` an IFC file (`ifc_file`), `opendss` its own command script (`opendss_circuit`), `modflow` a MODFLOW 6 file set (`modflow_model`), `jsbsim` an aircraft configuration (`jsbsim_aircraft`) and `occt` a STEP exchange file (`occt_step`); `kicad` is a binary whose input is the board file itself (`kicad_pcb`). Every other job type refuses with `501` and names what is supported. |
 | **NOT IMPLEMENTED** | Registry entry and installation guide only. No binary is invoked; `/api/engines/run` and `/api/engines/benchmark` return `501` with "no solver was run". |
 
 ## Registry (24 engines)
@@ -40,7 +40,7 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
 | `epanet` | Water hydraulics | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::epanet`, through WNTR, `execution`) | `epanet_inp` runs the submitted `.inp` network | Real EPANET/WNTR 1.5.0 one-pipe network: head 97.10618591308594 m vs Hazen-Williams 97.10614270189 m (4.4e-5 %); the submitted `.inp` of the same network solves to 97.1062 m (0.001 %) and a network with no source returns `422` |
 | `swmm` | Stormwater | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::swmm`, through PySWMM, `execution`) | `swmm_inp` routes the submitted `.inp` model | Real EPA SWMM 5.2.4 (PySWMM 2.0.1) conduit run: steady depth 0.21197301723800868 m vs Manning normal depth 0.211986104203291 m (6.2e-3 %), flow 0.09999999999999978 m³/s vs the 0.1 m³/s inflow; the submitted `.inp` of the same conduit routes to the same depth within 5 % and reports the engine's own 5.2.4 version |
 | `modflow` | Groundwater | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::modflow`, `execution`, through FloPy) | `modflow_model` runs the submitted file set | Real MODFLOW 6 (Flopy 3.12.0, `mf6` 6.8.1) ten-cell confined aquifer: heads match the linear profile to 1.4e-13 %, boundary inflow 111.11111111111144 m³/day vs Darcy's law 111.11111111111111 m³/day. The benchmark's aquifer written by FloPy into nine files is submitted unchanged and run in 747 ms: normal termination, 10 heads from 100 m to 90 m, `atlas.hds` and `atlas.cbc` written, digest `fnv1a64-54e52fb72e233993` stable across runs; files without `mfsim.nam` are refused `400` and a model `mf6` rejects returns `422` with its own error report |
-| `occt` | B-Rep kernel | **BENCHMARK ADAPTER** (`atlas-engine-manager::occt`, through pythonocc-core) | Refuses (`501`) | Real OCCT 8.0.1.2 boolean cut: volume 21,738.05328941535 mm³ vs `a·b·c − πr²h` 21,738.053289415348 mm³ (1.7e-14 %), surface area and centre of mass checked too |
+| `occt` | B-Rep kernel | **BENCHMARK ADAPTER + job execution** (`atlas-engine-manager::occt`, `execution`, through pythonocc-core) | `occt_step` reads the submitted exchange file | Real OCCT 8.0.1.2 boolean cut: volume 21,738.05328941535 mm³ vs `a·b·c − πr²h` 21,738.053289415348 mm³ (1.7e-14 %), surface area and centre of mass checked too. A submitted STEP file is read by OCCT's own `STEPControl_Reader`: the adapter's holed box, exported by OCCT's STEP writer (AP214, 19,028 bytes, 434 entities), reads back in 323–464 ms as one valid solid of 21,738.05328941527 mm³ (3.5e-13 % from the closed form), area 5,727.7875658031335 mm² (8.4e-13 %), centroid (20, 15, 10) mm, digest `fnv1a64-11772fd6ff1b59cb` stable across runs; text without the `ISO-10303-21;` envelope is refused `400` and a file OCCT's reader rejects returns `422` |
 
 ## Summary
 
@@ -59,9 +59,9 @@ those twelve. Job execution through `/api/engines/run` is wired only where an ad
   (a submitted `openfoam_case`), `mujoco` (a submitted `mujoco_model`), `cantera` (a submitted
   `cantera_mixture`), `kicad` (a submitted `kicad_pcb` board), `ifcopenshell` (a submitted
   `ifc_file` model), `opendss` (a submitted `opendss_circuit` script) and `modflow` (a submitted
-  `modflow_model` file set) and `jsbsim` (a submitted `jsbsim_aircraft`); for the other three
-  engines it refuses with `501` and names the job types that engine supports, rather than
-  returning a benchmark dressed as a job.
+  `modflow_model` file set), `jsbsim` (a submitted `jsbsim_aircraft`) and `occt` (a submitted
+  `occt_step` exchange file); for the other two engines it refuses with `501` and names the job
+  types that engine supports, rather than returning a benchmark dressed as a job.
 
 ## Job execution contract
 
@@ -82,7 +82,7 @@ build a valid submission without guessing, and the studio's engine manager uses 
 | The solver is installed but failed to start, exceeded its timeout, or could not be read | `422` | `status: failed`, `error.kind: solver_failed`, the process error |
 | No installed solver | `501` | `unavailable`, message names the missing binary and says `no solver was run` |
 
-Eighteen engines answer today, six through a batch entry point that takes program text and twelve
+Nineteen engines answer today, six through a batch entry point that takes program text and thirteen
 through their own data format:
 
 | Engine | `job_type` | Parameter | What runs |
@@ -105,8 +105,10 @@ through their own data format:
 | `opendss` | `opendss_circuit` | `parameters.circuit` | OpenDSS compiles the submitted `.dss` script and solves the circuit it defines |
 | `modflow` | `modflow_model` | `parameters.model` | `mf6` runs the submitted file set, then its listing and head files are read back |
 | `jsbsim` | `jsbsim_aircraft` | `parameters.aircraft` | JSBSim loads the submitted aircraft by name and integrates it for one simulated second |
+| `occt` | `occt_step` | `parameters.step` | OCCT's `STEPControl_Reader` reads the submitted exchange file and its geometric-properties algorithm measures the solids it holds |
 
-Each deck and case is capped at 256 KiB, an SU2 mesh at 4 MiB and a weather file at 4 MiB; each is
+Each deck and case is capped at 256 KiB, an SU2 mesh, a weather file and a STEP exchange file at
+4 MiB; each is
 written to a private work directory, and run with a timeout clamped to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files
 the deck produced. A deck is program text for the solver, exactly as it would be if run by hand; the
 endpoint sits behind the same defences as the rest of the studio API (same-origin check, and a token
@@ -156,6 +158,7 @@ submission form should start from, plus where that text came from:
 | `opendss_circuit` | `adapter_case` | the feeder the OpenDSS adapter is benchmarked with, written as `.dss` commands |
 | `modflow_model` | `adapter_case` | the confined-aquifer file set the MODFLOW 6 adapter is benchmarked with, nine files `mf6` reads unchanged |
 | `jsbsim_aircraft` | `adapter_case` | the aircraft the JSBSim adapter is checked with: 2,000 lb, no lift and no drag, so one simulated second from rest must drop by ½ g t² |
+| `occt_step` | `adapter_case` | the holed box the OCCT adapter is checked with, exported to AP214 STEP by OCCT's own writer, so reading it back must return the same 21,738.053 mm³ |
 | anything else | — | `400 bad_request`, naming the job types that do have a template |
 
 The response also carries `notes` stating what the template is and is not (a box is only exact for
