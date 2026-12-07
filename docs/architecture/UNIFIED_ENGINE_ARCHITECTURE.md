@@ -78,7 +78,10 @@ submission:
 The same execution path is reachable without the studio: `atlas engines` prints the registry with
 discovery status and each adapter's job contract, and `atlas engines run --engine ID --param
 NAME=VALUE|@FILE` submits a job and prints the solver's own output and digest, exiting `0` when it
-completed, `2` when the request or engine is unusable and `3` when the solver rejected the job.
+completed, `2` when the request or engine is unusable and `3` when the solver rejected the job. The
+MCP server exposes the same two facts — `atlas_engines_list` for the registry and
+`atlas_engine_run` for a job — and answers any other declared tool with `isError: true` and the
+statement that no executor is wired into it.
 
 Every other engine or job type returns `ExecutionError::Unsupported` (HTTP `501`) naming the
 supported types; a malformed request returns `Invalid` (`400`); a solver that runs and rejects the

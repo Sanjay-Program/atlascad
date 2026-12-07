@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.94%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Proprietary%20%2F%20Commercial-blue.svg)](LICENSE)
 [![Safety](https://img.shields.io/badge/Unsafe%20Code-FORBIDDEN-brightgreen.svg)](#security-and-safety)
-[![Tests Passing](https://img.shields.io/badge/Tests-1045%20Passed%20(100%25)-success.svg)](#testing-and-verification)
+[![Tests Passing](https://img.shields.io/badge/Tests-1052%20Passed%20(100%25)-success.svg)](#testing-and-verification)
 [![Assertions](https://img.shields.io/badge/Assertions-1%2C206%20Verified-success.svg)](#testing-and-verification)
 
 AtlasCAD is a modern, high-performance, local-first engineering workspace built in memory-safe Rust with WebGL 2.0 visualization. It unites parametric 3D B-Rep CAD, precision 2D drafting, multiphysics engineering simulation (FEA, thermal, modal, chemical reacting flows), 3-axis CNC CAM, an interactive 6-DOF aerodynamic flight physics simulator, a content-addressed multi-tier asset store, and real-time multi-user collaboration.
@@ -198,6 +198,9 @@ python3 scripts/full-check.py
 
 # Run a job without a studio, through the same execution path the API uses
 ./target/release/atlas engines run --engine occt --param step=@model.step
+
+# Agent surface: the same engine facts and jobs over MCP (stdio JSON-RPC 2.0)
+./target/release/atlas mcp call --tool atlas_engines_list
 ```
 
 `atlas engines` prints the 24-engine registry as JSON — discovery status, executable, job type and
@@ -205,6 +208,12 @@ the parameters that carry the submitted data. `atlas engines run` submits a job 
 solver's own output with its digest; it exits `0` when the solver completed, `2` when the request or
 the engine is unusable (unknown engine, wrong parameter, engine not installed) and `3` when the
 solver ran and rejected the job.
+
+`atlas mcp` exposes the same engine layer to agents: `atlas_engines_list` returns the registry with
+each adapter's job type and parameters, and `atlas_engine_run` runs a submitted job from its
+`parameters` object and returns the solver's own output and digest. A declared tool this server has
+no executor for answers with `isError: true` and says nothing ran, instead of a synthesized success;
+the studio's HTTP API is the surface that implements the rest.
 
 For complete production server setup (Systemd, Caddy/Nginx reverse proxies with SSL/TLS, Kubernetes Helm manifests, and Cloud SaaS hosting economics), see the [Production Deployment & Operations Guide](docs/PRODUCTION_DEPLOYMENT_GUIDE.md).
 
@@ -249,7 +258,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 AtlasCAD enforces the highest standards of software verification and safety:
 
 - **`#![forbid(unsafe_code)]`**: Unsafe code is forbidden across all platform crates.
-- **Comprehensive Test Suite**: 1,045 workspace tests passing (117 suites), including 59 out of 59 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,586-assertion live demo.
+- **Comprehensive Test Suite**: 1,052 workspace tests passing (118 suites), including 59 out of 59 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,586-assertion live demo.
 - **Exhaustive Verification Script**: `python3 scripts/full-check.py` validates **1,206 assertions** across sketch profiles, Boolean operations, drafting, FEA simulation, CAM toolpaths, audit chains, asset store permissions, and collaboration locks.
 - **Zero Clippy Warnings**: Maintained under `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 

@@ -110,7 +110,10 @@ through their own data format:
 The same path is available headlessly: `atlas engines` prints the registry with discovery status
 and each adapter's job contract, and `atlas engines run --engine ID [--param NAME=VALUE|@FILE …]`
 executes a job through `atlas_engine_manager::execution` and prints the solver's own output and
-digest (exit `0` completed, `2` request or engine unusable, `3` the solver rejected the job).
+digest (exit `0` completed, `2` request or engine unusable, `3` the solver rejected the job). The
+MCP server serves the same two facts: `atlas_engines_list` returns the registry and
+`atlas_engine_run` runs a submitted job, while a declared tool with no executor answers
+`isError: true` saying nothing ran.
 Each deck and case is capped at 256 KiB, an SU2 mesh, a weather file and a STEP exchange file at
 4 MiB; each is
 written to a private work directory, and run with a timeout clamped to 5–600 s. The response returns the solver's exit code, its log (capped at 64 KiB) and the files

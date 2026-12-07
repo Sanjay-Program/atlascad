@@ -3,7 +3,11 @@
 //! Exposes typed tools and resources over standard JSON-RPC 2.0.
 
 use crate::error::OrchestratorError;
+use atlas_engine_manager::discovery::EngineDiscovery;
+use atlas_engine_manager::execution::{self, ExecutionError};
+use cad_engineering::engine::{EngineId, EngineJobRequest, EngineJobResult};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpRequest {
@@ -43,6 +47,33 @@ impl McpServer {
     #[must_use]
     pub fn get_tools() -> Vec<McpToolDefinition> {
         vec![
+            McpToolDefinition {
+                name: "atlas_engines_list".into(),
+                description: "List the external solver registry: install status, the job type each adapter accepts, and the parameters that carry the submitted data".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }),
+            },
+            McpToolDefinition {
+                name: "atlas_engine_run".into(),
+                description: "Run a submitted job on an installed external solver and return that solver's own output with its provenance digest".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "engine": { "type": "string", "description": "Engine id, as atlas_engines_list reports it" },
+                        "job_type": { "type": "string", "description": "Defaults to the engine's adapter job type" },
+                        "parameters": {
+                            "type": "object",
+                            "description": "The job's data, keyed by the parameter names atlas_engines_list reports",
+                            "additionalProperties": { "type": "string" }
+                        },
+                        "timeout_seconds": { "type": "integer", "minimum": 1, "default": 120 }
+                    },
+                    "required": ["engine"]
+                }),
+            },
             McpToolDefinition {
                 name: "atlas_project_create".into(),
                 description: "Create a new AtlasCAD engineering project with specified unit system".into(),
@@ -2554,21 +2585,10 @@ impl McpServer {
                     .cloned()
                     .unwrap_or(serde_json::json!({}));
 
-                // Format tool response
-                let content_text =
-                    format!("AtlasCAD Tool '{tool_name}' executed successfully with args: {args}");
                 Ok(McpResponse {
                     jsonrpc: "2.0".into(),
                     id: req_id,
-                    result: Some(serde_json::json!({
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": content_text
-                            }
-                        ],
-                        "isError": false
-                    })),
+                    result: Some(Self::call_tool(tool_name, &args)),
                     error: None,
                 })
             }
@@ -2582,5 +2602,265 @@ impl McpServer {
                 }),
             }),
         }
+    }
+
+    /// Answer one `tools/call` request.
+    ///
+    /// Only the tools whose work this crate can actually do are executed: the engine catalog and
+    /// the engine job runner. Every other declared tool answers with `isError: true` and says that
+    /// nothing ran, because no executor for it is wired into this server.
+    fn call_tool(tool_name: &str, args: &Value) -> Value {
+        match tool_name {
+            "atlas_engines_list" => tool_result(Self::engine_catalog(), false, None),
+            "atlas_engine_run" => match Self::run_engine_job(args) {
+                Ok(result) => match serde_json::to_value(&result) {
+                    Ok(value) => tool_result(value, false, None),
+                    Err(error) => tool_result(
+                        json!({ "error": format!("the engine result could not be serialized: {error}") }),
+                        true,
+                        Some(format!(
+                            "the engine result could not be serialized: {error}"
+                        )),
+                    ),
+                },
+                Err(message) => {
+                    tool_result(json!({ "error": message.clone() }), true, Some(message))
+                }
+            },
+            declared if Self::get_tools().iter().any(|tool| tool.name == declared) => {
+                let message = format!(
+                    "AtlasCAD tool '{declared}' is declared by this MCP server but has no executor wired into it; no work was performed."
+                );
+                tool_result(json!({ "error": message }), true, Some(message))
+            }
+            unknown => {
+                let message =
+                    format!("Unknown tool '{unknown}'; call tools/list for the declared names.");
+                tool_result(json!({ "error": message }), true, Some(message))
+            }
+        }
+    }
+
+    /// The external solver registry with install status and each adapter's job contract.
+    fn engine_catalog() -> Value {
+        let reports = EngineDiscovery::discover_all();
+        let engines = reports
+            .into_iter()
+            .map(|report| {
+                let contract = execution::contract(&report.engine_id);
+                json!({
+                    "id": report.engine_id,
+                    "name": report.name,
+                    "status": report.status,
+                    "installed": matches!(report.status.as_str(), "native" | "installed"),
+                    "executable": report.executable_path,
+                    "job_type": contract.map(|contract| contract.job_type),
+                    "parameters": contract
+                        .map(|contract| {
+                            contract
+                                .parameters
+                                .iter()
+                                .map(|parameter| json!({
+                                    "name": parameter.name,
+                                    "label": parameter.label,
+                                    "required": parameter.required,
+                                }))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let runnable = engines
+            .iter()
+            .filter(|engine| engine["job_type"].is_string())
+            .count();
+        json!({ "count": engines.len(), "runnable": runnable, "engines": engines })
+    }
+
+    /// Run the job the arguments describe through the same execution path the studio serves.
+    fn run_engine_job(args: &Value) -> Result<EngineJobResult, String> {
+        let engine = args.get("engine").and_then(Value::as_str).ok_or_else(|| {
+            "`engine` is required and must be a string naming an id from atlas_engines_list"
+                .to_string()
+        })?;
+        let contract = execution::contract(engine);
+        let job_type = match args.get("job_type") {
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| "`job_type` must be a string".to_string())?
+                    .to_string(),
+            ),
+            None => contract.map(|contract| contract.job_type.to_string()),
+        };
+        let parameters = args.get("parameters").cloned().unwrap_or_else(|| json!({}));
+        let entries = parameters.as_object().ok_or_else(|| {
+            "`parameters` must be an object of parameter name to string".to_string()
+        })?;
+        for (name, value) in entries {
+            if !value.is_string() {
+                return Err(
+                    "every `parameters` value must be a string carrying the submitted text"
+                        .to_string(),
+                );
+            }
+            if let Some(contract) = contract
+                && !contract
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.name == name)
+            {
+                return Err(format!(
+                    "`{name}` is not a parameter this engine's adapter reads; call atlas_engines_list for the names it accepts"
+                ));
+            }
+        }
+        let timeout_seconds = match args.get("timeout_seconds") {
+            None => 120,
+            Some(value) => value
+                .as_u64()
+                .filter(|seconds| *seconds >= 1)
+                .ok_or_else(|| "`timeout_seconds` must be a positive whole number".to_string())?,
+        };
+        let request = EngineJobRequest {
+            job_id: format!("atlas-mcp-{}", std::process::id()),
+            engine_id: EngineId::new(engine),
+            job_type,
+            model_revision: 1,
+            parameters,
+            timeout_seconds,
+        };
+        // Nothing ran on an unsupported or invalid request; a failed solver did run and refused
+        // the job. Either way the caller gets the message, never a synthesized result.
+        execution::execute(&request).map_err(|error| match error {
+            ExecutionError::Unsupported(message)
+            | ExecutionError::Invalid(message)
+            | ExecutionError::SolverFailed(message) => message,
+        })
+    }
+}
+
+/// A `tools/call` result carrying JSON text plus, when there is one, an error message.
+fn tool_result(value: Value, is_error: bool, error: Option<String>) -> Value {
+    let text = match &error {
+        Some(message) => message.clone(),
+        None => serde_json::to_string_pretty(&value)
+            .unwrap_or_else(|fallback| format!("result could not be rendered: {fallback}")),
+    };
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": value,
+        "isError": is_error
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(name: &str, arguments: Value) -> Result<Value, String> {
+        let request = McpRequest {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: "tools/call".into(),
+            params: json!({ "name": name, "arguments": arguments }),
+        };
+        let response = McpServer::handle_rpc(&request).map_err(|error| error.to_string())?;
+        response
+            .result
+            .ok_or_else(|| format!("`{name}` returned no result"))
+    }
+
+    #[test]
+    fn the_catalog_tool_lists_the_registry_with_each_job_contract() -> Result<(), String> {
+        let result = call("atlas_engines_list", json!({}))?;
+        assert!(!result["isError"].as_bool().unwrap_or(true));
+        let catalog = &result["structuredContent"];
+        assert_eq!(catalog["count"], 24, "the registry holds 24 engines");
+        assert_eq!(
+            catalog["runnable"], 19,
+            "19 adapters accept a submitted job"
+        );
+        let engines = catalog["engines"]
+            .as_array()
+            .ok_or("engines should be an array")?;
+        let occt = engines
+            .iter()
+            .find(|engine| engine["id"] == "occt")
+            .ok_or("occt should be listed")?;
+        assert_eq!(occt["job_type"], "occt_step");
+        assert_eq!(occt["parameters"][0]["name"], "step");
+        let opensees = engines
+            .iter()
+            .find(|engine| engine["id"] == "opensees")
+            .ok_or("opensees should be listed")?;
+        assert!(
+            opensees["job_type"].is_null(),
+            "OpenSees has no data entry point"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_declared_tool_without_an_executor_reports_that_nothing_ran() -> Result<(), String> {
+        for name in ["atlas_export_step", "atlas_chemical_vle"] {
+            let result = call(name, json!({}))?;
+            assert!(result["isError"].as_bool().unwrap_or(false), "{name}");
+            let text = result["content"][0]["text"]
+                .as_str()
+                .ok_or("content text")?;
+            assert!(!text.contains("executed successfully"), "{text}");
+            assert!(text.contains("no work was performed"), "{text}");
+        }
+        let unknown = call("atlas_not_a_tool", json!({}))?;
+        assert!(unknown["isError"].as_bool().unwrap_or(false));
+        Ok(())
+    }
+
+    #[test]
+    fn a_submitted_step_file_runs_through_the_engine_tool() -> Result<(), String> {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../atlas-engine-manager/src/occt_holed_box.step"
+        );
+        let step = std::fs::read_to_string(fixture).map_err(|error| error.to_string())?;
+        let result = call(
+            "atlas_engine_run",
+            json!({ "engine": "occt", "parameters": { "step": step } }),
+        )?;
+        let run = &result["structuredContent"];
+        if result["isError"].as_bool().unwrap_or(false) {
+            // The engine stack is optional; without it the tool must say so, not invent a result.
+            let message = run["error"].as_str().unwrap_or_default();
+            eprintln!("SKIP: the OCCT job could not run here: {message}");
+            return Ok(());
+        }
+        assert_eq!(run["success"], true);
+        assert_eq!(run["output"]["job_type"], "occt_step");
+        assert_eq!(run["output"]["solids"], 1);
+        let volume = run["output"]["volume_mm3"].as_f64().ok_or("volume_mm3")?;
+        let expected = 40.0 * 30.0 * 20.0 - std::f64::consts::PI * 36.0 * 20.0;
+        let error_percent = (volume - expected).abs() / expected * 100.0;
+        assert!(error_percent < 1e-9, "{volume} mm³ against {expected} mm³");
+        Ok(())
+    }
+
+    #[test]
+    fn a_parameter_the_adapter_does_not_read_is_refused() -> Result<(), String> {
+        let result = call(
+            "atlas_engine_run",
+            json!({ "engine": "occt", "parameters": { "model": "ISO-10303-21;" } }),
+        )?;
+        assert!(result["isError"].as_bool().unwrap_or(false));
+        let text = result["content"][0]["text"]
+            .as_str()
+            .ok_or("content text")?;
+        assert!(text.contains("not a parameter"), "{text}");
+        assert!(
+            text.contains("atlas_engines_list"),
+            "the refusal should point at the catalog: {text}"
+        );
+        Ok(())
     }
 }

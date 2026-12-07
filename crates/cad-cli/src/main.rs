@@ -15,12 +15,16 @@
 //! atlas artifacts check --project part.zcad --registry part.artifacts.json
 //! atlas engines
 //! atlas engines run --engine occt --param step=@model.step
+//! atlas mcp tools
+//! atlas mcp call --tool atlas_engines_list
 //! ```
 //!
 //! `engines` reports the same registry the studio serves: which of the 24 engines are installed,
 //! which job type each adapter accepts, and the parameters that carry the submitted data. Its
 //! `run` subcommand executes a job through the same `atlas_engine_manager::execution` path the
 //! HTTP API uses, so a CI step gets the solver's own output and digest without a running studio.
+//! `mcp call --tool atlas_engines_list` and `atlas_engine_run` expose those same two facts to an
+//! agent over stdio; a declared tool with no executor answers `isError: true` saying nothing ran.
 //!
 //! `artifacts check` exits 3 when any derived artifact needs recomputation or review, so a release
 //! step can gate on it without parsing the JSON.

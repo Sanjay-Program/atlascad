@@ -15,3 +15,5 @@ serde.workspace = true
 serde_json.workspace = true
 atlas-command-platform = { path = "../atlas-command-platform" }
 atlas-simulation-core = { path = "../atlas-simulation-core" }
+atlas-engine-manager.workspace = true
+cad-engineering = { path = "../cad-engineering" }
