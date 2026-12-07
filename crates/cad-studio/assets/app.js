@@ -16586,7 +16586,7 @@ ${gcodeSample}`;
 
     // Developer Portal actions
     byId("devRunCommandBtn")?.addEventListener("click", async () => {
-      const cmdName = byId("devCommandSelect")?.value || "sim.aerodynamics";
+      const cmdName = byId("devCommandSelect")?.value || "sim.aerodynamics.solve";
       const argsText = byId("devCommandArgs")?.value || "{}";
       const respBox = byId("devResponseBox");
       if (respBox) respBox.textContent = `[EXECUTING] POST /api/commands/execute -> ${cmdName}...`;
@@ -16594,9 +16594,15 @@ ${gcodeSample}`;
       try {
         let argsObj = {};
         try { argsObj = JSON.parse(argsText); } catch (e) { argsObj = {}; }
-        const res = await api("/api/commands/execute", { name: cmdName, arguments: argsObj });
+        const res = await api("/api/commands/execute", {
+          method: "POST",
+          body: JSON.stringify({ command_id: cmdName, arguments: argsObj }),
+        });
         if (respBox) respBox.textContent = JSON.stringify(res, null, 2);
-        toast(`Executed ${cmdName} in 12 ms`);
+        const elapsed = res && Number.isFinite(Number(res.execution_time_ms))
+          ? Number(res.execution_time_ms)
+          : 0;
+        toast(`Executed ${cmdName} in ${elapsed} ms`);
       } catch (err) {
         if (respBox) respBox.textContent = `[ERROR] ${err.message || err}`;
         toast(`Command error: ${err.message || err}`, true);

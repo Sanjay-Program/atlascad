@@ -6443,6 +6443,19 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
         r#"{"command_id": "export.step.cad", "arguments": {}}"#,
     )?;
     assert_eq!(cmd_step.status, 200);
+    let cmd_step_json = json(&cmd_step)?;
+    assert_eq!(cmd_step_json["output"]["status"], "Exported");
+    assert_eq!(
+        cmd_step_json["output"]["bytes"].as_u64().ok_or("bytes")? as usize,
+        step_resp.body.len(),
+        "the command must export the same bytes the download endpoint serves"
+    );
+    assert!(
+        cmd_step_json["output"]["digest"]
+            .as_str()
+            .ok_or("digest")?
+            .starts_with("fnv1a64-")
+    );
 
     let cmd_3mf = post(
         addr,
@@ -6450,6 +6463,22 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
         r#"{"command_id": "export.threemf.additive", "arguments": {}}"#,
     )?;
     assert_eq!(cmd_3mf.status, 200);
+    let cmd_3mf_json = json(&cmd_3mf)?;
+    assert_eq!(cmd_3mf_json["output"]["status"], "Exported");
+    assert_eq!(
+        cmd_3mf_json["output"]["bytes"].as_u64().ok_or("bytes")? as usize,
+        threemf_resp.body.len(),
+        "the command must export the same bytes the download endpoint serves"
+    );
+
+    // A registered command with no executor must refuse, not report a fabricated success.
+    let cmd_unwired = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id": "mesh.generate", "arguments": {}}"#,
+    )?;
+    assert_eq!(cmd_unwired.status, 501);
+    assert_eq!(json(&cmd_unwired)?["error"]["kind"], "unavailable");
 
     // 52. Enterprise MCP Tools: atlas_export_step & atlas_export_threemf
     let mcp_step = post(

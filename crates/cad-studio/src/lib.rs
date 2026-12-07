@@ -9946,6 +9946,28 @@ namespace AtlasCAD.Unity
                 let hud = req.arguments.get("include_hud").and_then(|v| v.as_bool());
                 self.export_unity_package(hud)?
             }
+            // The two exchange-format commands build and serialize the model, the same way the
+            // download endpoints do: the bytes are real, and the digest covers them.
+            "export.step.cad" => {
+                let (bytes, filename) = self.step()?;
+                serde_json::json!({
+                    "status": "Exported",
+                    "format": "STEP AP203",
+                    "filename": filename,
+                    "bytes": bytes.len(),
+                    "digest": format!("fnv1a64-{:016x}", fnv1a64(&bytes)),
+                })
+            }
+            "export.threemf.additive" => {
+                let (bytes, filename) = self.threemf()?;
+                serde_json::json!({
+                    "status": "Exported",
+                    "format": "3MF",
+                    "filename": filename,
+                    "bytes": bytes.len(),
+                    "digest": format!("fnv1a64-{:016x}", fnv1a64(&bytes)),
+                })
+            }
             "sim.chemical.acid_base" => {
                 let analyte = req
                     .arguments
@@ -13512,11 +13534,13 @@ namespace AtlasCAD.Unity
                 })?
             }
             "system.deploy.status" => self.deploy_status()?,
-            _ => serde_json::json!({
-                "status": "Executed",
-                "command_id": req.command_id,
-                "message": format!("Command '{}' executed successfully by '{}'", req.command_id, caller)
-            }),
+            // A command the registry declares but this studio has no executor for changes nothing.
+            // Reporting "Executed" here would be a fabricated success for work that never ran.
+            other => {
+                return Err(StudioError::Unavailable(format!(
+                    "command '{other}' is registered but has no executor in this studio; no state was changed"
+                )));
+            }
         };
 
         let execution_time_ms = started.elapsed().as_millis() as u64;
