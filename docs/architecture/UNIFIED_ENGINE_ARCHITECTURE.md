@@ -75,6 +75,11 @@ submission:
 | `swmm` | `swmm_inp` | `parameters.network` | `pyswmm.Simulation` on the submitted `.inp`, stepped to its end time |
 | `rdkit` | `rdkit_smiles` | `parameters.smiles` | `Chem.MolFromSmiles` and the molecule's descriptors |
 
+The same execution path is reachable without the studio: `atlas engines` prints the registry with
+discovery status and each adapter's job contract, and `atlas engines run --engine ID --param
+NAME=VALUE|@FILE` submits a job and prints the solver's own output and digest, exiting `0` when it
+completed, `2` when the request or engine is unusable and `3` when the solver rejected the job.
+
 Every other engine or job type returns `ExecutionError::Unsupported` (HTTP `501`) naming the
 supported types; a malformed request returns `Invalid` (`400`); a solver that runs and rejects the
 deck, fails to start, or exceeds its timeout returns `SolverFailed` (`422`) carrying the solver's

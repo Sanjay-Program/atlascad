@@ -373,11 +373,13 @@ version = "0.1.0"
 dependencies = [
  "atlas-agent-orchestrator",
  "atlas-command-platform",
+ "atlas-engine-manager",
  "cad-cae",
  "cad-cam",
  "cad-contract",
  "cad-document",
  "cad-drafting",
+ "cad-engineering",
  "cad-engineering-model",
  "cad-io",
  "cad-kernel-truck",

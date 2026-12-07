@@ -13,7 +13,14 @@
 //!                     --id 1 --kind drawing --label "shop drawing"
 //! atlas artifacts review --registry part.artifacts.json --id 1 --revision 4
 //! atlas artifacts check --project part.zcad --registry part.artifacts.json
+//! atlas engines
+//! atlas engines run --engine occt --param step=@model.step
 //! ```
+//!
+//! `engines` reports the same registry the studio serves: which of the 24 engines are installed,
+//! which job type each adapter accepts, and the parameters that carry the submitted data. Its
+//! `run` subcommand executes a job through the same `atlas_engine_manager::execution` path the
+//! HTTP API uses, so a CI step gets the solver's own output and digest without a running studio.
 //!
 //! `artifacts check` exits 3 when any derived artifact needs recomputation or review, so a release
 //! step can gate on it without parsing the JSON.
@@ -21,6 +28,8 @@
 //! The summary is printed to stdout as JSON; progress and file writes go to stderr, so a caller can
 //! pipe stdout into another tool.
 
+use atlas_engine_manager::discovery::EngineDiscovery;
+use atlas_engine_manager::execution::{self, ExecutionError};
 use cad_cae::{Axis, FaceLoad, FaceSelection, StaticStudy, Support, parse_study, run_static};
 use cad_cam::{
     CuttingCondition, FeedsRequest, Holder, KinematicLimits, Machine, MachineEnvelope, Material,
@@ -38,6 +47,7 @@ use cad_contract::kernel::Kernel;
 use cad_contract::tol::DEFAULT_LINEAR_MM;
 use cad_contract::units::Unit;
 use cad_document::Project;
+use cad_engineering::engine::{EngineId, EngineJobRequest};
 use cad_engineering_model::{
     ArtifactId, ArtifactKind, ArtifactRegistry, DerivedArtifact, DocumentRef, MaterialLibrary,
 };
@@ -81,6 +91,7 @@ fn run() -> Result<i32, CliError> {
         "bom" => cmd_bom(&rest),
         "commands" | "cmd" => cmd_commands(&rest),
         "agents" | "agent" => cmd_agents(&rest),
+        "engines" | "engine" => cmd_engines(&rest),
         "mcp" => cmd_mcp(&rest),
         "help" | "--help" | "-h" => {
             usage();
@@ -97,6 +108,10 @@ fn usage() {
     println!();
     println!("USAGE:");
     println!("  atlas capabilities");
+    println!("  atlas engines");
+    println!(
+        "  atlas engines run --engine ID [--job-type TYPE] [--param NAME=VALUE|@FILE ...] [--timeout S]"
+    );
     println!(
         "  atlas box   --size X,Y,Z [--unit mm|cm|m|in|ft] [--tol MM] [--out PATH] [--header PATH]"
     );
@@ -2759,5 +2774,244 @@ fn cmd_mcp(arguments: &[String]) -> Result<i32, CliError> {
         other => Err(CliError::Input(format!(
             "unknown mcp subcommand `{other}`; use serve, tools, or call"
         ))),
+    }
+}
+
+/// One engine as the headless catalog reports it.
+#[derive(serde::Serialize)]
+struct EngineCatalogEntry {
+    id: String,
+    name: String,
+    /// `native`, `installed`, `source_acquired` or `not_installed`, as discovery reports it.
+    status: String,
+    /// True when the engine's own code can be run here (native or installed).
+    installed: bool,
+    /// The interpreter or executable discovery found, when it found one.
+    executable: Option<String>,
+    /// The job type the adapter accepts, `None` when it has no submission entry point.
+    job_type: Option<&'static str>,
+    /// The parameters that carry the submitted input, empty without a job type.
+    parameters: Vec<EngineCatalogParameter>,
+}
+
+#[derive(serde::Serialize)]
+struct EngineCatalogParameter {
+    name: &'static str,
+    label: &'static str,
+    required: bool,
+}
+
+/// The registry with availability and job contracts, the same facts `/api/engines` serves.
+#[derive(serde::Serialize)]
+struct EngineCatalog {
+    count: usize,
+    /// Engines whose adapter accepts a submitted job.
+    runnable: usize,
+    engines: Vec<EngineCatalogEntry>,
+}
+
+fn engine_catalog() -> EngineCatalog {
+    let reports = EngineDiscovery::discover_all();
+    let engines = reports
+        .into_iter()
+        .map(|report| {
+            let contract = execution::contract(&report.engine_id);
+            EngineCatalogEntry {
+                installed: matches!(report.status.as_str(), "native" | "installed"),
+                id: report.engine_id,
+                name: report.name,
+                status: report.status,
+                executable: report.executable_path,
+                job_type: contract.map(|contract| contract.job_type),
+                parameters: contract
+                    .map(|contract| {
+                        contract
+                            .parameters
+                            .iter()
+                            .map(|parameter| EngineCatalogParameter {
+                                name: parameter.name,
+                                label: parameter.label,
+                                required: parameter.required,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect::<Vec<_>>();
+    let runnable = engines
+        .iter()
+        .filter(|engine| engine.job_type.is_some())
+        .count();
+    EngineCatalog {
+        count: engines.len(),
+        runnable,
+        engines,
+    }
+}
+
+fn cmd_engines(arguments: &[String]) -> Result<i32, CliError> {
+    match arguments.split_first() {
+        None => {
+            print_json(&engine_catalog())?;
+            Ok(0)
+        }
+        Some((subcommand, rest)) if subcommand == "run" => run_engine_job(rest),
+        Some((subcommand, _)) => Err(CliError::Input(format!(
+            "unknown engines subcommand `{subcommand}`; use `atlas engines` or `atlas engines run`"
+        ))),
+    }
+}
+
+/// Run one engine job through the same execution path the studio's API uses.
+///
+/// Exit codes follow the CLI's convention: `0` the solver completed, `2` the request or the
+/// engine is unusable (an unknown engine, a missing parameter, an engine that is not installed),
+/// and `3` the solver ran and rejected the job.
+fn run_engine_job(arguments: &[String]) -> Result<i32, CliError> {
+    let flags = Flags::parse(arguments)?;
+    let engine_id = flags.require("--engine")?;
+    let contract = execution::contract(engine_id);
+    let job_type = match flags.get("--job-type") {
+        Some(job_type) => Some(job_type.to_string()),
+        None => contract.map(|contract| contract.job_type.to_string()),
+    };
+
+    let mut parameters = serde_json::Map::new();
+    for spec in flags.all("--param") {
+        let (name, value) = parse_engine_parameter(spec)?;
+        let unknown_parameter = contract.filter(|contract| {
+            !contract
+                .parameters
+                .iter()
+                .any(|parameter| parameter.name == name)
+        });
+        if let Some(contract) = unknown_parameter {
+            let accepted = contract
+                .parameters
+                .iter()
+                .map(|parameter| parameter.name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(CliError::Input(format!(
+                "`{engine_id}` has no `{name}` parameter for `{}`; it reads: {accepted}",
+                contract.job_type
+            )));
+        }
+        parameters.insert(name, serde_json::Value::String(value));
+    }
+
+    let timeout_seconds = match flags.get("--timeout") {
+        None => 120,
+        Some(text) => text.parse::<u64>().map_err(|_| {
+            CliError::Input(format!("`--timeout {text}` is not a number of seconds"))
+        })?,
+    };
+    let request = EngineJobRequest {
+        job_id: format!("atlas-cli-{}", std::process::id()),
+        engine_id: EngineId::new(engine_id),
+        job_type,
+        model_revision: 1,
+        parameters: serde_json::Value::Object(parameters),
+        timeout_seconds,
+    };
+
+    match execution::execute(&request) {
+        Ok(result) => {
+            print_json(&result)?;
+            Ok(0)
+        }
+        // Nothing ran: the request or the engine is unusable.
+        Err(ExecutionError::Unsupported(message) | ExecutionError::Invalid(message)) => {
+            Err(CliError::Input(message))
+        }
+        // The solver ran and refused the job.
+        Err(ExecutionError::SolverFailed(message)) => Err(CliError::Analysis(message)),
+    }
+}
+
+/// Split `NAME=VALUE` or `NAME=@FILE` into a parameter name and the text it carries.
+///
+/// `@` is how a whole solver input reaches the command line without shell quoting: the file's
+/// text is submitted verbatim, and an unreadable file is an error rather than an empty parameter.
+fn parse_engine_parameter(spec: &str) -> Result<(String, String), CliError> {
+    let (name, value) = spec.split_once('=').ok_or_else(|| {
+        CliError::Input(format!("`--param {spec}` must be NAME=VALUE or NAME=@FILE"))
+    })?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CliError::Input(
+            "`--param` needs a parameter name before `=`".to_string(),
+        ));
+    }
+    let value = match value.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path).map_err(|source| CliError::Io {
+            path: path.to_string(),
+            source,
+        })?,
+        None => value.to_string(),
+    };
+    Ok((name.to_string(), value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalog_lists_every_engine_and_its_contract() -> Result<(), String> {
+        let catalog = engine_catalog();
+        assert_eq!(catalog.count, 24, "the registry holds 24 engines");
+        assert_eq!(
+            catalog.runnable, 19,
+            "only engines whose adapter takes a submitted job advertise a job type"
+        );
+        let occt = catalog
+            .engines
+            .iter()
+            .find(|engine| engine.id == "occt")
+            .ok_or("occt is missing from the catalog")?;
+        assert_eq!(occt.job_type, Some("occt_step"));
+        assert_eq!(occt.parameters.len(), 1);
+        assert_eq!(occt.parameters[0].name, "step");
+        assert!(occt.parameters[0].required);
+        let opensees = catalog
+            .engines
+            .iter()
+            .find(|engine| engine.id == "opensees")
+            .ok_or("opensees is missing from the catalog")?;
+        assert_eq!(opensees.job_type, None, "OpenSees has no data entry point");
+        assert!(opensees.parameters.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_parameter_is_a_literal_or_a_file() -> Result<(), String> {
+        let (name, value) =
+            parse_engine_parameter("step=ISO-10303-21;").map_err(|error| error.to_string())?;
+        assert_eq!(name, "step");
+        assert_eq!(value, "ISO-10303-21;");
+        if let Ok((name, value)) = parse_engine_parameter("netlist=@/nonexistent/atlas-deck.cir") {
+            return Err(format!(
+                "an unreadable file must be an error, got {name}={value}"
+            ));
+        }
+        assert!(parse_engine_parameter("novalue").is_err());
+        assert!(parse_engine_parameter("=@file").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_for_an_engine_without_an_adapter_is_refused() -> Result<(), String> {
+        let error = run_engine_job(&[
+            "--engine".to_string(),
+            "opensees".to_string(),
+            "--param".to_string(),
+            "model=steady_state".to_string(),
+        ])
+        .err()
+        .ok_or("a job for an engine with no adapter must not run")?;
+        assert!(error.to_string().contains("opensees"), "{error}");
+        Ok(())
     }
 }
