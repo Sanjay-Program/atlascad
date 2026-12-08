@@ -6475,10 +6475,110 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
     let cmd_unwired = post(
         addr,
         "/api/commands/execute",
-        r#"{"command_id": "mesh.generate", "arguments": {}}"#,
+        r#"{"command_id": "project.create", "arguments": {"project_name": "second"}}"#,
     )?;
     assert_eq!(cmd_unwired.status, 501);
     assert_eq!(json(&cmd_unwired)?["error"]["kind"], "unavailable");
+
+    // A command whose machinery exists runs it and reports the work: the DXF command must serve
+    // the same bytes as the download endpoint, measured rather than claimed.
+    let cmd_dxf = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id": "drawing.dxf.export", "arguments": {}}"#,
+    )?;
+    assert_eq!(cmd_dxf.status, 200);
+    let cmd_dxf_json = json(&cmd_dxf)?;
+    let dxf_download = get(addr, "/api/export/dxf")?;
+    assert_eq!(dxf_download.status, 200);
+    assert_eq!(
+        cmd_dxf_json["output"]["bytes"].as_u64().ok_or("bytes")? as usize,
+        dxf_download.body.len(),
+        "the DXF command must export the same bytes the download endpoint serves"
+    );
+    assert!(
+        cmd_dxf_json["output"]["digest"]
+            .as_str()
+            .ok_or("digest")?
+            .starts_with("fnv1a64-")
+    );
+
+    // The CAM command posts the program it generated for this document.
+    let cmd_gcode = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id": "cam.gcode.emit", "arguments": {}}"#,
+    )?;
+    assert_eq!(cmd_gcode.status, 200);
+    let cmd_gcode_json = json(&cmd_gcode)?;
+    assert!(
+        cmd_gcode_json["output"]["gcode"]
+            .as_str()
+            .ok_or("gcode")?
+            .contains('G')
+    );
+    assert!(
+        cmd_gcode_json["output"]["moves_count"]
+            .as_u64()
+            .ok_or("moves")?
+            > 0
+    );
+
+    // Two analytical solvers that had no executor now return their own metrics.
+    let cmd_buckling = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id": "sim.civil.frame_buckling", "arguments": {"length_m": 4.5}}"#,
+    )?;
+    assert_eq!(cmd_buckling.status, 200);
+    let buckling_json = json(&cmd_buckling)?;
+    assert!(
+        buckling_json["output"]["scalar_metrics"]
+            .as_object()
+            .map(|m| !m.is_empty())
+            .unwrap_or(false),
+        "buckling must report its computed metrics: {buckling_json}"
+    );
+
+    let cmd_simp = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id": "optimization.topology.simp", "arguments": {"volume_fraction": 0.4, "iterations": 6}}"#,
+    )?;
+    assert_eq!(cmd_simp.status, 200);
+    assert!(
+        !json(&cmd_simp)?["output"]
+            .as_object()
+            .ok_or("output object")?
+            .is_empty()
+    );
+
+    // The mesh command runs Gmsh when it is installed and refuses honestly when it is not; what
+    // it must never do is report a mesh it did not produce.
+    let cmd_mesh = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id": "mesh.generate", "arguments": {"voxel_size_mm": 3.0}}"#,
+    )?;
+    match cmd_mesh.status {
+        200 => {
+            let mesh_json = json(&cmd_mesh)?;
+            assert_eq!(mesh_json["output"]["engine_id"], "gmsh");
+            assert_eq!(mesh_json["output"]["metrics"]["target_element_mm"], 3.0);
+            assert!(
+                mesh_json["output"]["metrics"]["tetrahedra"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0
+            );
+        }
+        501 => {
+            assert_eq!(json(&cmd_mesh)?["error"]["kind"], "unavailable");
+        }
+        other => {
+            return Err(format!("unexpected status {other} from the mesh command").into());
+        }
+    }
 
     // 52. Enterprise MCP Tools: atlas_export_step & atlas_export_threemf
     let mcp_step = post(

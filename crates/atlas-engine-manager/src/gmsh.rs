@@ -331,9 +331,11 @@ fn run_in_workdir(
 pub fn run_document_mesh(
     stl: &[u8],
     document_volume_mm3: f64,
+    target_element_mm: Option<f64>,
     timeout: Duration,
 ) -> Result<DocumentMesh, String> {
-    mesh_document_with_geometry(stl, document_volume_mm3, timeout).map(|(summary, _)| summary)
+    mesh_document_with_geometry(stl, document_volume_mm3, target_element_mm, timeout)
+        .map(|(summary, _)| summary)
 }
 
 /// Mesh a document and also return the elements, so a structural solver can run on them.
@@ -343,6 +345,7 @@ pub fn run_document_mesh(
 pub fn mesh_document_with_geometry(
     stl: &[u8],
     document_volume_mm3: f64,
+    target_element_mm: Option<f64>,
     timeout: Duration,
 ) -> Result<(DocumentMesh, VolumeMesh), String> {
     if !document_volume_mm3.is_finite() || document_volume_mm3 <= 0.0 {
@@ -353,9 +356,19 @@ pub fn mesh_document_with_geometry(
     let version = solver_version(&executable, timeout)?;
     let max_dimension_mm =
         stl_max_dimension(stl).ok_or("the exported STL is not a readable binary STL")?;
-    // Twelve divisions across the largest extent: fine enough to fill the volume with a useful
-    // number of tetrahedra without making a large model's meshing time unpredictable.
-    let target_element_mm = (max_dimension_mm / 12.0).max(0.5);
+    // A caller that names an element size gets exactly that size; otherwise twelve divisions
+    // across the largest extent is fine enough to fill the volume with a useful number of
+    // tetrahedra without making a large model's meshing time unpredictable. Either way the size
+    // used is reported back in `DocumentMesh::target_element_mm`.
+    let target_element_mm = match target_element_mm {
+        Some(size) if size.is_finite() && size > 0.0 => size,
+        Some(_) => {
+            return Err(
+                "the requested element size must be a positive number of millimetres".to_string(),
+            );
+        }
+        None => (max_dimension_mm / 12.0).max(0.5),
+    };
     let geo = document_geo(target_element_mm);
 
     let unique = SystemTime::now()

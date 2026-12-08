@@ -2801,6 +2801,7 @@ impl StudioState {
     fn mesh_document(
         &mut self,
         timeout: std::time::Duration,
+        target_element_mm: Option<f64>,
     ) -> Result<serde_json::Value, StudioError> {
         if self.project.features().is_empty() && self.project.imports().is_empty() {
             return Err(StudioError::BadRequest(
@@ -2821,9 +2822,13 @@ impl StudioState {
             .ok_or_else(|| StudioError::BadRequest("this project has no solid to mesh".into()))?;
         let document_volume_mm3 = mesh.signed_volume().abs();
         let stl = cad_io::stl_bytes(&mesh)?;
-        let result =
-            atlas_engine_manager::gmsh::run_document_mesh(&stl, document_volume_mm3, timeout)
-                .map_err(StudioError::Unavailable)?;
+        let result = atlas_engine_manager::gmsh::run_document_mesh(
+            &stl,
+            document_volume_mm3,
+            target_element_mm,
+            timeout,
+        )
+        .map_err(StudioError::Unavailable)?;
         let provenance_hash = result.provenance_hash.clone();
         Ok(serde_json::json!({
             "engine_id": "gmsh",
@@ -2867,6 +2872,7 @@ impl StudioState {
         let (mesh_report, geometry) = atlas_engine_manager::gmsh::mesh_document_with_geometry(
             &stl,
             document_volume_mm3,
+            None,
             timeout,
         )
         .map_err(StudioError::Unavailable)?;
@@ -2917,6 +2923,7 @@ impl StudioState {
         let (mesh_report, geometry) = atlas_engine_manager::gmsh::mesh_document_with_geometry(
             &stl,
             document_volume_mm3,
+            None,
             timeout,
         )
         .map_err(StudioError::Unavailable)?;
@@ -13534,6 +13541,189 @@ namespace AtlasCAD.Unity
                 })?
             }
             "system.deploy.status" => self.deploy_status()?,
+            // The commands below run the same studio function as their HTTP endpoint or engine
+            // job, so their output is the work that actually ran and the digest covers its bytes.
+            "mesh.generate" => {
+                let element = req.arguments.get("voxel_size_mm").and_then(|v| v.as_f64());
+                self.mesh_document(std::time::Duration::from_secs(60), element)?
+            }
+            "sim.cfd.solve" => self.sim_cfd(&SimCfdRequest {
+                velocity_m_s: req.arguments.get("velocity_m_s").and_then(|v| v.as_f64()),
+                ..Default::default()
+            })?,
+            "cam.gcode.emit" => self.cam_toolpaths(&CamRequest::default())?,
+            "drawing.dxf.export" => {
+                let (bytes, filename) = self.dxf()?;
+                serde_json::json!({
+                    "status": "Exported",
+                    "format": "DXF",
+                    "filename": filename,
+                    "bytes": bytes.len(),
+                    "digest": format!("fnv1a64-{:016x}", fnv1a64(&bytes)),
+                })
+            }
+            "cad.solid.revolve" => {
+                let raw = req
+                    .arguments
+                    .get("sketch_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let sketch = raw.parse::<u64>().map_err(|_| {
+                    StudioError::BadRequest(format!(
+                        "sketch_id `{raw}` is not a sketch identifier; pass the sketch number"
+                    ))
+                })?;
+                let sketch_id =
+                    EntityId::new(sketch).map_err(|e| StudioError::BadRequest(e.to_string()))?;
+                let angle = req
+                    .arguments
+                    .get("angle_deg")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(cad_document::FULL_REVOLVE_DEGREES);
+                let operation = operation_for("join")?;
+                serde_json::to_value(self.mutate(|project| {
+                    project
+                        .add_revolve_feature_angle(
+                            sketch_id,
+                            RevolveAxis::Vertical,
+                            angle,
+                            operation,
+                        )
+                        .map(|_| ())
+                })?)
+                .map_err(|e| StudioError::Json(e.to_string()))?
+            }
+            "sim.hypersonic.6dof" => self.sim_hypersonic_6dof(&Hypersonic6DofRequest {
+                flight_speed_m_s: req
+                    .arguments
+                    .get("flight_speed_m_s")
+                    .and_then(|v| v.as_f64()),
+                altitude_m: req.arguments.get("altitude_m").and_then(|v| v.as_f64()),
+                target_heading_change_deg: req
+                    .arguments
+                    .get("target_heading_change_deg")
+                    .and_then(|v| v.as_f64()),
+                bank_angle_deg: req.arguments.get("bank_angle_deg").and_then(|v| v.as_f64()),
+            })?,
+            "sim.hypersonic.flutter" => self.sim_hypersonic_flutter(&HypersonicFlutterRequest {
+                dynamic_pressure_kpa: req
+                    .arguments
+                    .get("dynamic_pressure_kpa")
+                    .and_then(|v| v.as_f64()),
+                flight_mach: req.arguments.get("flight_mach").and_then(|v| v.as_f64()),
+                wall_temp_c: req.arguments.get("wall_temp_c").and_then(|v| v.as_f64()),
+            })?,
+            "sim.hypersonic.hts_magnet" => {
+                self.sim_hypersonic_magnet(&HypersonicMagnetRequest {
+                    target_b_field_tesla: req
+                        .arguments
+                        .get("target_b_field_tesla")
+                        .and_then(|v| v.as_f64()),
+                    channel_gap_m: req.arguments.get("channel_gap_m").and_then(|v| v.as_f64()),
+                    coil_temperature_k: req
+                        .arguments
+                        .get("coil_temperature_k")
+                        .and_then(|v| v.as_f64()),
+                })?
+            }
+            "sim.marine.hydrostatics" => self.sim_marine(&SimMarineRequest {
+                hull_length_m: req.arguments.get("hull_length_m").and_then(|v| v.as_f64()),
+                hull_beam_m: req.arguments.get("hull_beam_m").and_then(|v| v.as_f64()),
+                hull_draft_m: req.arguments.get("hull_draft_m").and_then(|v| v.as_f64()),
+                heel_angle_deg: req.arguments.get("heel_angle_deg").and_then(|v| v.as_f64()),
+                wave_period_s: req.arguments.get("wave_period_s").and_then(|v| v.as_f64()),
+            })?,
+            "sim.robotics.kinematics" => self.sim_robotics(&SimRoboticsRequest::default())?,
+            "sim.civil.frame_buckling" => self.sim_buckling(&SimBucklingRequest {
+                column_length_m: req.arguments.get("length_m").and_then(|v| v.as_f64()),
+                applied_load_n: req.arguments.get("applied_load_n").and_then(|v| v.as_f64()),
+            })?,
+            "sim.civil.retaining_wall" => self.sim_geotechnical(&SimGeotechRequest {
+                wall_height_m: req.arguments.get("wall_height_m").and_then(|v| v.as_f64()),
+            })?,
+            "sim.env.plume_dispersion" => self.sim_environmental(&SimEnvironmentalRequest {
+                emission_rate_g_s: req
+                    .arguments
+                    .get("emission_rate_g_s")
+                    .and_then(|v| v.as_f64()),
+                stack_height_m: req.arguments.get("stack_height_m").and_then(|v| v.as_f64()),
+                wind_speed_m_s: req.arguments.get("wind_speed_m_s").and_then(|v| v.as_f64()),
+                downwind_distance_m: req
+                    .arguments
+                    .get("downwind_distance_m")
+                    .and_then(|v| v.as_f64()),
+            })?,
+            "sim.chemical.vle_flash" => self.sim_chemical(&SimChemicalRequest {
+                temperature_k: req.arguments.get("temperature_k").and_then(|v| v.as_f64()),
+                pressure_bar: req.arguments.get("pressure_bar").and_then(|v| v.as_f64()),
+            })?,
+            "sim.acoustics.stc" => self.sim_acoustics(&SimAcousticsRequest::default())?,
+            "sim.power.ac_flow" => self.sim_powerflow(&SimPowerFlowRequest::default())?,
+            "optimization.topology.simp" => self.sim_generative(&SimGenerativeRequest {
+                volume_fraction: req
+                    .arguments
+                    .get("volume_fraction")
+                    .and_then(|v| v.as_f64()),
+                iterations: req
+                    .arguments
+                    .get("iterations")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as usize),
+            })?,
+            "create.subdiv.apply" => {
+                let mesh_id = req
+                    .arguments
+                    .get("mesh_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("cad_tessellated_mesh");
+                let levels = req
+                    .arguments
+                    .get("levels")
+                    .and_then(|v| v.as_u64())
+                    .map_or(1, |n| n as u32);
+                self.create_subdivide(mesh_id, levels)?
+            }
+            "create.sculpt.stroke" => {
+                let brush = req
+                    .arguments
+                    .get("brush_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("draw");
+                let radius = req
+                    .arguments
+                    .get("radius")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.5);
+                let strength = req
+                    .arguments
+                    .get("strength")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.35);
+                self.create_sculpt(brush, radius, strength)?
+            }
+            "realtime.scene.build" => {
+                let name = req
+                    .arguments
+                    .get("scene_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("AtlasCAD Scene");
+                self.realtime_scene_build(name)?
+            }
+            "media.timeline.create" => {
+                let title = req
+                    .arguments
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("AtlasCAD Timeline");
+                let fps = req
+                    .arguments
+                    .get("fps")
+                    .and_then(|v| v.as_u64())
+                    .map_or(24, |n| n as u32);
+                self.media_timeline_build(title, fps)?
+            }
+            "media.render.export" => self.media_render_export()?,
+            "report.certification.generate" => self.compliance_report_payload()?,
             // A command the registry declares but this studio has no executor for changes nothing.
             // Reporting "Executed" here would be a fabricated success for work that never ran.
             other => {
@@ -16165,7 +16355,7 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                 let timeout = std::time::Duration::from_secs(
                     body.timeout_seconds.unwrap_or(60).clamp(5, 300),
                 );
-                match with_state(state, |state| state.mesh_document(timeout)) {
+                match with_state(state, |state| state.mesh_document(timeout, None)) {
                     Ok(payload) => json_response(200, payload),
                     Err(error) => error_response(&error),
                 }
