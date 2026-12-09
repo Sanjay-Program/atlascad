@@ -465,6 +465,10 @@ struct StatePayload {
     revisions: Vec<RevisionSummary>,
     /// Present only when the studio is shared beyond loopback; the UI offers it as a link.
     share: Option<ShareView>,
+    /// PBR materials assigned in this session; `active_pbr_material` names the one the body uses.
+    pbr_materials: Vec<atlas_material_system::PbrMaterial>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_pbr_material: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -711,6 +715,11 @@ struct StudioState {
     api_keys: Vec<ApiKeyRecord>,
     /// Current active authenticated user ID.
     active_user_id: String,
+    /// PBR materials bound in this session by their own id. The exporters read these; an empty map
+    /// means the model has no appearance assigned yet, not that a default was guessed.
+    pbr_materials: BTreeMap<String, atlas_material_system::PbrMaterial>,
+    /// The material a newly exported scene binds to the body, when one was assigned.
+    active_pbr_material: Option<String>,
 }
 
 impl StudioState {
@@ -989,6 +998,8 @@ impl StudioState {
             auth_sessions,
             api_keys,
             active_user_id: "usr_sanjay".to_string(),
+            pbr_materials: BTreeMap::new(),
+            active_pbr_material: None,
         };
         // Evaluate once at startup so a broken project is refused before a URL is printed.
         let _ = state.payload()?;
@@ -1200,6 +1211,8 @@ impl StudioState {
             share: self.share.as_ref().map(|share| ShareView {
                 url: share.url.clone(),
             }),
+            pbr_materials: self.pbr_materials.values().cloned().collect(),
+            active_pbr_material: self.active_pbr_material.clone(),
         })
     }
 
@@ -4195,6 +4208,187 @@ namespace AtlasCAD.Unity
             "quality": result.quality_label,
             "summary": result.summary_line(),
             "warnings": result.warnings,
+        }))
+    }
+
+    /// Create a new project file beside the open one.
+    ///
+    /// A studio process serves one open document, so this does not replace the document on screen;
+    /// it writes a new, valid `.zcad` file the caller (or `--new`) can open and returns the facts of
+    /// what was written. It refuses to overwrite an existing file and records the creation in the
+    /// audit chain.
+    fn create_project_file(
+        &mut self,
+        arguments: &serde_json::Value,
+    ) -> Result<serde_json::Value, StudioError> {
+        let name = arguments
+            .get("project_name")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .trim();
+        if name.is_empty() || name.chars().count() > 64 {
+            return Err(StudioError::BadRequest(
+                "project_name must be 1..=64 characters".into(),
+            ));
+        }
+        let unit_system = arguments
+            .get("unit_system")
+            .and_then(|value| value.as_str())
+            .unwrap_or("si");
+        let unit = match unit_system.trim().to_ascii_lowercase().as_str() {
+            "si" => cad_contract::units::Unit::Millimeter,
+            "imperial" => cad_contract::units::Unit::Inch,
+            other => {
+                return Err(StudioError::BadRequest(format!(
+                    "unknown unit_system `{other}`; expected si or imperial"
+                )));
+            }
+        };
+        let directory = self
+            .path
+            .parent()
+            .ok_or_else(|| StudioError::BadRequest("the open project has no directory".into()))?;
+        let path = directory.join(format!("{}.zcad", export_stem(name)));
+        if path.exists() {
+            return Err(StudioError::BadRequest(format!(
+                "{} already exists; choose another project_name or open that file",
+                path.display()
+            )));
+        }
+        let project = Project::new(name, DocumentId::new(1), unit);
+        project.validate()?;
+        project.save(&path)?;
+        self.audit_chain.record(
+            now_unix_secs(),
+            "engineer@atlascad.com",
+            atlas_audit::action::AuditAction::ProjectCreated,
+            "Project",
+            name,
+            serde_json::json!({ "file": path.display().to_string(), "unit_system": unit_system }),
+        );
+        Ok(serde_json::json!({
+            "status": "Created",
+            "project_name": name,
+            "file": path.display().to_string(),
+            "unit_system": unit_system,
+            "unit": unit.symbol(),
+            "revision": project.revision.get(),
+            "features": project.features().len(),
+            "note": "a studio process serves one open document; this wrote a new project file, \
+                     it did not replace the document on screen",
+        }))
+    }
+
+    /// Bind a physically-based material to the body and keep it for the exporters.
+    ///
+    /// The material is built from the request's own values, validated, stored by id and serialized
+    /// to MaterialX, so the command's result is a shader document that exists rather than a name
+    /// echoed back. A value outside its physical range is refused instead of clamped.
+    fn assign_pbr_material(
+        &mut self,
+        name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<serde_json::Value, StudioError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 120 {
+            return Err(StudioError::BadRequest(
+                "material_name must be 1..=120 characters".into(),
+            ));
+        }
+        // The name is written into a MaterialX document, so anything that could close an element
+        // or attribute is refused rather than escaped on the caller's behalf.
+        if !name.chars().all(|character| {
+            character.is_alphanumeric() || matches!(character, ' ' | '-' | '_' | '.')
+        }) {
+            return Err(StudioError::BadRequest(
+                "material_name may contain only letters, digits, spaces, `.`, `-` and `_`".into(),
+            ));
+        }
+        let mut material = atlas_material_system::PbrMaterial::new(name);
+        let number = |key: &str| arguments.get(key).and_then(|value| value.as_f64());
+        let unit = |key: &str| -> Result<Option<f64>, StudioError> {
+            match number(key) {
+                Some(value) if value.is_finite() && (0.0..=1.0).contains(&value) => Ok(Some(value)),
+                Some(value) => Err(StudioError::BadRequest(format!(
+                    "{key} must be between 0 and 1, got {value}"
+                ))),
+                None => Ok(None),
+            }
+        };
+        if let Some(value) = unit("metallic")? {
+            material.metallic = value;
+        }
+        if let Some(value) = unit("roughness")? {
+            material.roughness = value;
+        }
+        if let Some(value) = unit("transmission")? {
+            material.transmission = value;
+        }
+        if let Some(value) = unit("clearcoat")? {
+            material.clearcoat = value;
+        }
+        if let Some(value) = unit("clearcoat_roughness")? {
+            material.clearcoat_roughness = value;
+        }
+        if let Some(value) = unit("subsurface_scale")? {
+            material.subsurface_scale = value;
+        }
+        if let Some(value) = number("ior") {
+            if !value.is_finite() || value < 1.0 {
+                return Err(StudioError::BadRequest(format!(
+                    "ior must be at least 1.0, got {value}"
+                )));
+            }
+            material.ior = value;
+        }
+        if let Some(values) = arguments.get("base_color").and_then(|v| v.as_array()) {
+            let channel = |index: usize| {
+                values
+                    .get(index)
+                    .and_then(|value| value.as_f64())
+                    .ok_or_else(|| {
+                        StudioError::BadRequest(
+                            "base_color must be [r, g, b] or [r, g, b, a] with numeric channels"
+                                .into(),
+                        )
+                    })
+            };
+            if values.len() != 3 && values.len() != 4 {
+                return Err(StudioError::BadRequest(
+                    "base_color must be [r, g, b] or [r, g, b, a]".into(),
+                ));
+            }
+            let mut colour = [0.0_f64; 4];
+            for (index, slot) in colour.iter_mut().enumerate() {
+                if index == 3 && values.len() == 3 {
+                    *slot = 1.0;
+                    continue;
+                }
+                let value = channel(index)?;
+                if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                    return Err(StudioError::BadRequest(format!(
+                        "base_color channel {index} must be between 0 and 1, got {value}"
+                    )));
+                }
+                *slot = value;
+            }
+            material.base_color = colour;
+        }
+
+        let xml = material.to_materialx_xml();
+        self.pbr_materials
+            .insert(material.id.clone(), material.clone());
+        self.active_pbr_material = Some(material.id.clone());
+
+        Ok(serde_json::json!({
+            "status": "Assigned",
+            "material_id": material.id,
+            "active_material": self.active_pbr_material,
+            "material": material,
+            "materialx": {
+                "bytes": xml.len(),
+                "digest": format!("fnv1a64-{:016x}", fnv1a64(xml.as_bytes())),
+            },
         }))
     }
 
@@ -14049,6 +14243,15 @@ namespace AtlasCAD.Unity
                     .unwrap_or(0.35);
                 self.create_sculpt(brush, radius, strength)?
             }
+            "create.material.assign" => {
+                let name = req
+                    .arguments
+                    .get("material_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                self.assign_pbr_material(name, &req.arguments)?
+            }
+            "project.create" => self.create_project_file(&req.arguments)?,
             "realtime.scene.build" => {
                 let name = req
                     .arguments
