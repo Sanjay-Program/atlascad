@@ -1242,6 +1242,31 @@ impl StudioState {
         Ok(payload)
     }
 
+    /// [`Self::mutate`] for a command: a change whose rebuild fails is rolled back and reported.
+    ///
+    /// An interactive edit keeps the failed feature visible so the user can fix it, but a command
+    /// has no such follow-up: reporting success while the feature it added did not build would be a
+    /// false result, so the document is restored and the kernel's own message is the error.
+    fn mutate_checked<F>(&mut self, change: F) -> Result<StatePayload, StudioError>
+    where
+        F: FnOnce(&mut Project) -> Result<(), ProjectError>,
+    {
+        let backup = self.project.clone();
+        let payload = self.mutate(change)?;
+        let failure = payload
+            .failure
+            .as_ref()
+            .map(|failure| (failure.feature, failure.message.clone()));
+        let Some((feature, message)) = failure else {
+            return Ok(payload);
+        };
+        self.project = backup;
+        self.autosave();
+        Err(StudioError::BadRequest(format!(
+            "feature {feature} cannot be rebuilt, so the change was not kept: {message}"
+        )))
+    }
+
     /// Keep the unsaved edit in a recovery snapshot, next to the project file.
     ///
     /// A failure is recorded and reported in the state payload rather than failing the edit: a
@@ -2861,6 +2886,7 @@ impl StudioState {
         &mut self,
         timeout: std::time::Duration,
         pressure_mpa: f64,
+        target_element_mm: Option<f64>,
     ) -> Result<serde_json::Value, StudioError> {
         if self.project.features().is_empty() && self.project.imports().is_empty() {
             return Err(StudioError::BadRequest(
@@ -2884,7 +2910,7 @@ impl StudioState {
         let (mesh_report, geometry) = atlas_engine_manager::gmsh::mesh_document_with_geometry(
             &stl,
             document_volume_mm3,
-            None,
+            target_element_mm,
             timeout,
         )
         .map_err(|message| {
@@ -9828,33 +9854,290 @@ namespace AtlasCAD.Unity
                 "unit_system": "si",
                 "features_count": self.project.features().len(),
             }),
-            "cad.sketch.create" => serde_json::json!({
-                "status": "Created",
-                "plane": req.arguments.get("plane").and_then(|v| v.as_str()).unwrap_or("xy"),
-                "profile_kind": req.arguments.get("profile_kind").and_then(|v| v.as_str()).unwrap_or("rectangle"),
-            }),
-            "cad.solid.extrude" => serde_json::json!({
-                "status": "Extruded",
-                "depth_mm": req.arguments.get("depth_mm").and_then(|v| v.as_f64()).unwrap_or(10.0),
-                "operation": req.arguments.get("operation").and_then(|v| v.as_str()).unwrap_or("join"),
-            }),
-            "materials.assign" => serde_json::json!({
-                "status": "Assigned",
-                "material_id": req.arguments.get("material_id").and_then(|v| v.as_str()).unwrap_or("steel.1018"),
-            }),
-            "sim.fea.solve" => serde_json::json!({
-                "status": "Converged",
-                "max_von_mises_mpa": 5.57,
-                "factor_of_safety": 66.47,
-                "elements": 384,
-            }),
-            "sim.aerodynamics.solve" => serde_json::json!({
-                "status": "Converged",
-                "cl": 0.525,
-                "cd": 0.0369,
-                "lift_to_drag": 14.2,
-                "lift_force_n": 20538.0,
-            }),
+            "cad.sketch.create" => {
+                let plane = req
+                    .arguments
+                    .get("plane")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("xy");
+                if !plane.eq_ignore_ascii_case("xy") {
+                    return Err(StudioError::BadRequest(format!(
+                        "this build stores sketches on the XY plane at an elevation; plane `{plane}` \
+                         is not supported"
+                    )));
+                }
+                let kind = req
+                    .arguments
+                    .get("profile_kind")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("rectangle");
+                let origin_z = req
+                    .arguments
+                    .get("origin_z")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let profile = profile_from_parts(kind, None, None, None, None, None)?;
+                let mut created = None;
+                self.mutate(|project| {
+                    created = Some(project.add_sketch_on_plane(profile, [0.0, 0.0], origin_z)?);
+                    Ok(())
+                })?;
+                let sketch_id = created
+                    .ok_or_else(|| StudioError::BadRequest("the sketch was not created".into()))?
+                    .get();
+                serde_json::json!({
+                    "status": "Created",
+                    "sketch_id": sketch_id,
+                    "plane": plane,
+                    "profile_kind": kind,
+                })
+            }
+            "cad.solid.extrude" => {
+                let raw = req
+                    .arguments
+                    .get("sketch_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let sketch_id = raw.parse::<u64>().map_err(|_| {
+                    StudioError::BadRequest(format!(
+                        "sketch_id `{raw}` is not a sketch identifier; pass the sketch number"
+                    ))
+                })?;
+                let sketch_id =
+                    EntityId::new(sketch_id).map_err(|e| StudioError::BadRequest(e.to_string()))?;
+                let depth = req
+                    .arguments
+                    .get("depth_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(10.0);
+                if !depth.is_finite() || depth <= 0.0 {
+                    return Err(StudioError::BadRequest(
+                        "depth_mm must be a positive number of millimetres".into(),
+                    ));
+                }
+                let operation = operation_for(
+                    req.arguments
+                        .get("operation")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("join"),
+                )?;
+                // The extrude is driven by its own parameter, so the depth the model records is the
+                // value the caller asked for, a later edit to that parameter rebuilds the feature,
+                // and an existing sketch's drive parameters are never overwritten.
+                let mut created = None;
+                let position = self.mutate_checked(|project| {
+                    let depth_param = format!("extrude_{}_depth", project.features().len() + 1);
+                    if project.parameter(&depth_param).is_ok() {
+                        project.set_parameter(&depth_param, depth)?;
+                    } else {
+                        project.add_parameter(&depth_param, depth)?;
+                    }
+                    created =
+                        Some(project.add_extrude_feature(sketch_id, &depth_param, operation)?);
+                    Ok(())
+                })?;
+                let feature_id = created
+                    .ok_or_else(|| StudioError::BadRequest("the extrude was not created".into()))?
+                    .get();
+                serde_json::json!({
+                    "status": "Extruded",
+                    "feature_id": feature_id,
+                    "sketch_id": sketch_id.get(),
+                    "depth_mm": depth,
+                    "operation": req
+                        .arguments
+                        .get("operation")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("join"),
+                    "revision": position.revision,
+                    "geometry": {
+                        "volume_mm3": position.geometry.volume_mm3,
+                        "surface_area_mm2": position.geometry.surface_area_mm2,
+                        "triangles": position.geometry.triangles,
+                    },
+                    "bounds": position.bounds,
+                })
+            }
+            "cad.solid.box" => {
+                let width = req
+                    .arguments
+                    .get("width_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(40.0);
+                let height = req
+                    .arguments
+                    .get("height_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(30.0);
+                let depth = req
+                    .arguments
+                    .get("depth_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(20.0);
+                for (name, value) in [
+                    ("width_mm", width),
+                    ("height_mm", height),
+                    ("depth_mm", depth),
+                ] {
+                    if !value.is_finite() || value <= 0.0 {
+                        return Err(StudioError::BadRequest(format!(
+                            "{name} must be a positive number of millimetres"
+                        )));
+                    }
+                }
+                let requested = req
+                    .arguments
+                    .get("operation")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("join");
+                let operation = operation_for(requested)?;
+                let mut created = None;
+                let position = self.mutate_checked(|project| {
+                    // The box owns three parameters of its own, so it never re-measures an existing
+                    // sketch's drive parameters.
+                    for (name, value) in [
+                        ("box_width", width),
+                        ("box_height", height),
+                        ("box_depth", depth),
+                    ] {
+                        if project.parameter(name).is_ok() {
+                            project.set_parameter(name, value)?;
+                        } else {
+                            project.add_parameter(name, value)?;
+                        }
+                    }
+                    let sketch =
+                        project.add_rectangle_sketch("box_width", "box_height", [0.0, 0.0])?;
+                    created = Some(project.add_extrude_feature(sketch, "box_depth", operation)?);
+                    Ok(())
+                })?;
+                let feature_id = created
+                    .ok_or_else(|| StudioError::BadRequest("the box was not created".into()))?
+                    .get();
+                serde_json::json!({
+                    "status": "Created",
+                    "feature_id": feature_id,
+                    "width_mm": width,
+                    "height_mm": height,
+                    "depth_mm": depth,
+                    "operation": requested,
+                    "revision": position.revision,
+                    "geometry": {
+                        "volume_mm3": position.geometry.volume_mm3,
+                        "surface_area_mm2": position.geometry.surface_area_mm2,
+                        "triangles": position.geometry.triangles,
+                    },
+                    "bounds": position.bounds,
+                })
+            }
+            "eco.submit" => {
+                let title = req
+                    .arguments
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Engineering change order raised by a workflow");
+                let description = req
+                    .arguments
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(
+                        "Submitted by the agent orchestrator; review the document diff before \
+                              approving.",
+                    );
+                let approve = req
+                    .arguments
+                    .get("approve")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                self.process_eco(&EcoRequest {
+                    title: title.into(),
+                    description: description.into(),
+                    approve: Some(approve),
+                })
+            }
+            "materials.assign" => {
+                let id = req
+                    .arguments
+                    .get("material_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("steel.1018");
+                let library = cad_engineering_model::MaterialLibrary::standard();
+                let material = library.get(id).ok_or_else(|| {
+                    StudioError::BadRequest(format!(
+                        "material `{id}` is not in the built-in library; known ids: {}",
+                        library
+                            .materials()
+                            .iter()
+                            .map(|entry| entry.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                })?;
+                // Materials are bound per study, not stored in the document, so this resolves the
+                // library entry and returns its own properties instead of claiming an assignment
+                // that no later stage would read.
+                serde_json::json!({
+                    "status": "Resolved",
+                    "material_id": material.id,
+                    "material": material,
+                    "note": "a material is bound per analysis study; the document carries no material
+                             field, so nothing was persisted",
+                })
+            }
+            "sim.fea.solve" => {
+                let element = req.arguments.get("voxel_size_mm").and_then(|v| v.as_f64());
+                let requested = req
+                    .arguments
+                    .get("material")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("steel.1018");
+                let library = cad_engineering_model::MaterialLibrary::standard();
+                let material = library.get(requested).ok_or_else(|| {
+                    StudioError::BadRequest(format!(
+                        "material `{requested}` is not in the built-in library; known ids: {}",
+                        library
+                            .materials()
+                            .iter()
+                            .map(|entry| entry.id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                })?;
+                let mut output =
+                    self.solve_document(std::time::Duration::from_secs(120), 1.0, element)?;
+                // The document deck fixes E and nu. The result therefore says which elastic
+                // constants it was solved with, and names the requested library entry separately
+                // rather than implying the solver used it.
+                if let Some(object) = output.as_object_mut() {
+                    object.insert(
+                        "material".into(),
+                        serde_json::json!({
+                            "requested": material.id,
+                            "requested_properties": {
+                                "youngs_modulus_mpa": material.youngs_modulus_mpa,
+                                "poisson_ratio": material.poisson_ratio,
+                            },
+                            "solver_material": {
+                                "youngs_modulus_mpa": 210_000.0,
+                                "poisson_ratio": 0.3,
+                                "source": "CalculiX deck constant",
+                            },
+                            "note": "the document solve uses the deck's steel constants; a material \
+                                     with different elastic constants would need a material-aware \
+                                     deck, which this build does not write",
+                        }),
+                    );
+                }
+                output
+            }
+            "sim.aerodynamics.solve" => self.sim_aerodynamics(&SimAeroRequest {
+                airspeed_m_s: req.arguments.get("airspeed_m_s").and_then(|v| v.as_f64()),
+                angle_of_attack_deg: req
+                    .arguments
+                    .get("angle_of_attack_deg")
+                    .and_then(|v| v.as_f64()),
+                ..Default::default()
+            })?,
             "sim.hypersonic_plane.solve" => {
                 let speed = req
                     .arguments
@@ -9963,20 +10246,53 @@ namespace AtlasCAD.Unity
                 })?
             }
             "sim.multiphysics_suite.solve" => self.sim_multiphysics_suite()?,
-            "cam.toolpaths.generate" => serde_json::json!({
-                "status": "Generated",
-                "strategy": req.arguments.get("operation").and_then(|v| v.as_str()).unwrap_or("facing"),
-                "total_moves": 40,
-                "cut_distance_mm": 580.0,
-                "cycle_time_seconds": 73.0,
-            }),
-            "additive.slice.generate" => serde_json::json!({
-                "status": "Sliced",
-                "layers": 49,
-                "infill_pattern": req.arguments.get("infill_pattern").and_then(|v| v.as_str()).unwrap_or("gyroid"),
-                "filament_used_grams": 3.9,
-                "print_duration_minutes": 16.75,
-            }),
+            "cam.toolpaths.generate" => self.cam_toolpaths(&CamRequest {
+                tool_diameter_mm: req
+                    .arguments
+                    .get("tool_diameter_mm")
+                    .and_then(|v| v.as_f64()),
+                stepover_mm: req.arguments.get("stepover_mm").and_then(|v| v.as_f64()),
+                depth_mm: req.arguments.get("depth_mm").and_then(|v| v.as_f64()),
+                operation: req
+                    .arguments
+                    .get("operation")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                machine: req
+                    .arguments
+                    .get("machine")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                post_format: req
+                    .arguments
+                    .get("post_format")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+            })?,
+            "additive.slice.generate" => self.additive_slice(&AdditiveSliceRequest {
+                layer_height_mm: req
+                    .arguments
+                    .get("layer_height_mm")
+                    .and_then(|v| v.as_f64()),
+                line_width_mm: req.arguments.get("line_width_mm").and_then(|v| v.as_f64()),
+                infill_density: req.arguments.get("infill_density").and_then(|v| v.as_f64()),
+                infill_pattern: req
+                    .arguments
+                    .get("infill_pattern")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                print_speed_mm_s: req
+                    .arguments
+                    .get("print_speed_mm_s")
+                    .and_then(|v| v.as_f64()),
+                nozzle_temp_c: req.arguments.get("nozzle_temp_c").and_then(|v| v.as_f64()),
+                bed_temp_c: req.arguments.get("bed_temp_c").and_then(|v| v.as_f64()),
+                dialect: req
+                    .arguments
+                    .get("dialect")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+            })?,
             "export.davinci.resolve" => {
                 let fps = req.arguments.get("timebase_fps").and_then(|v| v.as_f64());
                 self.export_davinci_resolve(fps)?
@@ -13899,12 +14215,63 @@ namespace AtlasCAD.Unity
         }
     }
 
+    /// Run an orchestrator command through this studio's own command executor.
+    ///
+    /// A workflow task is the same work as the matching `/api/commands/execute` call: it is
+    /// validated against the registry, runs the same function as the command's endpoint, and is
+    /// recorded in the command history under `agent_orchestrator`. The command's own output is
+    /// returned to the orchestrator, so a task result is the work that ran.
+    fn dispatch_orchestrated_command(
+        &mut self,
+        command_id: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let arguments = match arguments {
+            serde_json::Value::Null => serde_json::Value::Object(serde_json::Map::new()),
+            serde_json::Value::Object(map) => serde_json::Value::Object(map.clone()),
+            other => {
+                return Err(format!(
+                    "task arguments for `{command_id}` must be a JSON object, got `{other}`"
+                ));
+            }
+        };
+        let response = self
+            .execute_command(&CommandExecuteRequest {
+                command_id: command_id.to_string(),
+                arguments,
+                caller_identity: Some("agent_orchestrator".into()),
+            })
+            .map_err(|error| error.to_string())?;
+        response.get("output").cloned().ok_or_else(|| {
+            format!("command `{command_id}` returned no output for the orchestrator")
+        })
+    }
+
+    /// Run `step` with the orchestrator temporarily moved out of `self`, so the step can call back
+    /// into this studio's command executor while it owns the orchestrator's mutable borrow.
+    fn with_orchestrator<T>(
+        &mut self,
+        step: impl FnOnce(
+            &mut atlas_agent_orchestrator::EngineeringOrchestrator,
+            Option<&mut dyn atlas_agent_orchestrator::CommandDispatcher>,
+        ) -> Result<T, StudioError>,
+    ) -> Result<T, StudioError> {
+        let mut orchestrator = std::mem::take(&mut self.orchestrator);
+        let outcome = {
+            let mut dispatcher = StudioCommandDispatcher { studio: self };
+            step(&mut orchestrator, Some(&mut dispatcher))
+        };
+        self.orchestrator = orchestrator;
+        outcome
+    }
+
     fn step_orchestrator(&mut self) -> Result<serde_json::Value, StudioError> {
         self.bind_orchestrator_document();
-        let summary = self
-            .orchestrator
-            .execute_step()
-            .map_err(|e| StudioError::BadRequest(e.to_string()))?;
+        let summary = self.with_orchestrator(|orchestrator, dispatcher| {
+            orchestrator
+                .execute_step_with(dispatcher)
+                .map_err(|e| StudioError::BadRequest(e.to_string()))
+        })?;
 
         Ok(serde_json::json!({
             "summary": summary,
@@ -13955,10 +14322,11 @@ namespace AtlasCAD.Unity
         let auto = req.auto_approve.unwrap_or(false);
         self.bind_orchestrator_document();
         let revision = self.project.revision.get();
-        let summary = self
-            .orchestrator
-            .execute_all(auto)
-            .map_err(|e| StudioError::BadRequest(e.to_string()))?;
+        let summary = self.with_orchestrator(|orchestrator, dispatcher| {
+            orchestrator
+                .execute_all_with(dispatcher, auto)
+                .map_err(|e| StudioError::BadRequest(e.to_string()))
+        })?;
 
         Ok(serde_json::json!({
             // Derived from the tasks, never hardcoded: a workflow with unavailable steps is not
@@ -16401,7 +16769,10 @@ fn post_route(state: &Arc<Mutex<StudioState>>, request: &http::Request) -> http:
                         body.timeout_seconds.unwrap_or(120).clamp(5, 300),
                     );
                     let pressure = body.pressure_mpa.unwrap_or(1.0).clamp(1e-6, 1_000.0);
-                    match with_state(state, |state| state.solve_document(timeout, pressure)) {
+                    let element = body.target_element_mm;
+                    match with_state(state, |state| {
+                        state.solve_document(timeout, pressure, element)
+                    }) {
                         Ok(payload) => json_response(200, payload),
                         Err(error) => error_response(&error),
                     }
@@ -20572,6 +20943,22 @@ fn error_response(error: &StudioError) -> http::Response {
     )
 }
 
+/// Adapts this studio's command executor to the orchestrator's dispatcher hook.
+struct StudioCommandDispatcher<'a> {
+    studio: &'a mut StudioState,
+}
+
+impl atlas_agent_orchestrator::CommandDispatcher for StudioCommandDispatcher<'_> {
+    fn execute(
+        &mut self,
+        command_id: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.studio
+            .dispatch_orchestrated_command(command_id, arguments)
+    }
+}
+
 /// Convenience for the binary: default project for a new studio file.
 pub fn default_project(name: &str, size: [f64; 3]) -> Result<Project, StudioError> {
     Ok(Project::box_part(
@@ -20620,6 +21007,9 @@ struct SolveDocumentRequest {
     /// Pressure on the highest face in N/mm^2 (MPa). Defaults to 1 MPa.
     #[serde(default)]
     pressure_mpa: Option<f64>,
+    /// Characteristic element size handed to Gmsh before the solve. Omitted means Gmsh picks.
+    #[serde(default)]
+    target_element_mm: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]

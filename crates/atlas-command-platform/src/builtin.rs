@@ -128,6 +128,53 @@ pub fn register_builtin_commands(registry: &mut CommandRegistry) -> Result<(), C
 
     registry.register(
         CommandSchema::new(
+            "cad.solid.box",
+            "Create Box Body from Own Parameters",
+            "Creates a rectangular sketch and extrudes it into the document's body, driven by the \
+             box's own width/height/depth parameters.",
+            CommandCategory::Features,
+        )
+        .with_permission(CommandPermission::GeometryCreate)
+        .with_argument(CommandArgument {
+            name: "width_mm".into(),
+            arg_type: ArgumentType::Number,
+            description: "Box width in millimetres".into(),
+            required: false,
+            default_value: Some(serde_json::json!(40.0)),
+            validation_rules: vec![ValidationRule::Min(0.001)],
+        })
+        .with_argument(CommandArgument {
+            name: "height_mm".into(),
+            arg_type: ArgumentType::Number,
+            description: "Box height in millimetres".into(),
+            required: false,
+            default_value: Some(serde_json::json!(30.0)),
+            validation_rules: vec![ValidationRule::Min(0.001)],
+        })
+        .with_argument(CommandArgument {
+            name: "depth_mm".into(),
+            arg_type: ArgumentType::Number,
+            description: "Box depth in millimetres".into(),
+            required: false,
+            default_value: Some(serde_json::json!(20.0)),
+            validation_rules: vec![ValidationRule::Min(0.001)],
+        })
+        .with_argument(CommandArgument {
+            name: "operation".into(),
+            arg_type: ArgumentType::String,
+            description: "Boolean operation (new_body, join, cut)".into(),
+            required: false,
+            default_value: Some(serde_json::json!("join")),
+            validation_rules: vec![ValidationRule::AllowedValues(vec![
+                "new_body".into(),
+                "join".into(),
+                "cut".into(),
+            ])],
+        }),
+    )?;
+
+    registry.register(
+        CommandSchema::new(
             "cad.solid.revolve",
             "Revolve Profile Around Axis",
             "Sweeps a 2D profile circularly around an axis to generate a solid of revolution.",
@@ -429,6 +476,43 @@ pub fn register_builtin_commands(registry: &mut CommandRegistry) -> Result<(), C
             CommandCategory::Reporting,
         )
         .with_permission(CommandPermission::ReadOnly),
+    )?;
+
+    registry.register(
+        CommandSchema::new(
+            "eco.submit",
+            "Submit Engineering Change Order",
+            "Raises an engineering change order against the document's current revision and records \
+             it in the audit chain; approval is opt-in and is recorded as such.",
+            CommandCategory::Collaboration,
+        )
+        .with_permission(CommandPermission::ProjectEdit)
+        .with_argument(CommandArgument {
+            name: "title".into(),
+            arg_type: ArgumentType::String,
+            description: "Short title of the change".into(),
+            required: true,
+            default_value: Some(serde_json::json!("Engineering change order")),
+            validation_rules: vec![ValidationRule::NonEmpty],
+        })
+        .with_argument(CommandArgument {
+            name: "description".into(),
+            arg_type: ArgumentType::String,
+            description: "What changes and why".into(),
+            required: false,
+            default_value: Some(serde_json::json!(
+                "Submitted from the command platform; review the document diff before approving."
+            )),
+            validation_rules: Vec::new(),
+        })
+        .with_argument(CommandArgument {
+            name: "approve".into(),
+            arg_type: ArgumentType::Boolean,
+            description: "Approve the order in the same call (recorded as approved_by)".into(),
+            required: false,
+            default_value: Some(serde_json::json!(false)),
+            validation_rules: Vec::new(),
+        }),
     )?;
 
     // --- 9. Post-Production & Digital Twin Engines ---

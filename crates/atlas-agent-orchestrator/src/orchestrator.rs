@@ -8,6 +8,24 @@ use crate::task_graph::{TaskGraph, TaskStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Host-supplied executor for commands that need the application's document, kernel or engine
+/// processes.
+///
+/// The orchestrator plans, sequences and records work; it does not own a CAD document, a geometry
+/// kernel or a solver executable, and it must not grow a second, divergent implementation of a
+/// command that already exists elsewhere. A host that has those passes a dispatcher, so a CAD/CAM/
+/// export task runs the same executor the command API runs and its audit record is the same one.
+/// Without a dispatcher such a task is refused rather than answered with a plausible number.
+pub trait CommandDispatcher {
+    /// Run `command_id` with `arguments` and return the command's own output, or a message
+    /// explaining why nothing was produced.
+    fn execute(
+        &mut self,
+        command_id: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<serde_json::Value, String>;
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkflowExecutionSummary {
     pub workflow_id: String,
@@ -74,6 +92,15 @@ impl EngineeringOrchestrator {
     }
 
     pub fn execute_step(&mut self) -> Result<WorkflowExecutionSummary, OrchestratorError> {
+        self.execute_step_with(None)
+    }
+
+    /// Run one step, routing commands that need the host's document or engines through
+    /// `dispatcher`. Without a dispatcher those tasks fail with a reason instead of a result.
+    pub fn execute_step_with(
+        &mut self,
+        mut dispatcher: Option<&mut dyn CommandDispatcher>,
+    ) -> Result<WorkflowExecutionSummary, OrchestratorError> {
         let ready_task_ids = self.active_graph.get_ready_tasks();
 
         if ready_task_ids.is_empty() {
@@ -137,7 +164,11 @@ impl EngineeringOrchestrator {
             // Execute the registered analytical solver. The elapsed time is measured, not invented,
             // and nothing is marked complete when the command has no implementation in this build.
             let started = std::time::Instant::now();
-            let mut execution_result = self.execute_task_payload(&task);
+            // Reborrow for this task only: the dispatcher must be usable by the next one.
+            let mut execution_result = match dispatcher.as_mut() {
+                Some(dispatcher) => self.execute_task_payload(&task, Some(&mut **dispatcher)),
+                None => self.execute_task_payload(&task, None),
+            };
             let duration_ms = started.elapsed().as_millis() as u64;
 
             if let Some(object) = execution_result.as_object_mut() {
@@ -151,19 +182,19 @@ impl EngineeringOrchestrator {
                 );
             }
 
-            let unavailable = execution_result
+            let status = execution_result
                 .get("status")
-                .and_then(|status| status.as_str())
-                == Some("Unavailable");
+                .and_then(|status| status.as_str());
+            let failed = matches!(status, Some("Unavailable" | "Failed"));
 
-            if unavailable {
+            if failed {
                 let reason = execution_result
                     .get("error")
                     .and_then(|error| error.as_str())
                     .unwrap_or("no implementation in this build")
                     .to_string();
                 self.active_graph.mark_failed(&task_id, reason.clone())?;
-                self.log(format!("Task '{task_id}' unavailable: {reason}"));
+                self.log(format!("Task '{task_id}' failed: {reason}"));
             } else {
                 self.active_graph
                     .mark_completed(&task_id, execution_result, duration_ms)?;
@@ -190,11 +221,25 @@ impl EngineeringOrchestrator {
         })
     }
 
+    /// A task that reached its implementation and was rejected there. The implementation's own
+    /// message is carried through unchanged; nothing is retried or reinterpreted.
+    fn failed(task: &crate::task_graph::EngineeringTask, reason: &str) -> serde_json::Value {
+        serde_json::json!({
+            "status": "Failed",
+            "task_id": task.id,
+            "command": task.command_id,
+            "agent": task.assigned_agent,
+            "output": serde_json::Value::Null,
+            "error": reason,
+        })
+    }
+
     /// Dispatches actual physical solvers, CAD generators, CAM toolpaths, or export bridges.
     #[must_use]
     pub fn execute_task_payload(
         &self,
         task: &crate::task_graph::EngineeringTask,
+        dispatcher: Option<&mut dyn CommandDispatcher>,
     ) -> serde_json::Value {
         match task.command_id.as_str() {
             "project.inspect" => {
@@ -306,31 +351,44 @@ impl EngineeringOrchestrator {
                     "maneuver_6dof": res,
                 })
             }
-            // These commands have no implementation wired into the orchestrator. Returning a
-            // plausible geometry, toolpath count, rendered-master state or certificate hash would
-            // be a fabricated engineering claim, so the task is refused instead.
-            "cad.solid.extrude"
-            | "cad.solid.box"
-            | "cam.toolpaths.generate"
-            | "cam.gcode.emit"
-            | "export.unity.engine"
-            | "export.davinci.resolve"
-            | "eco.submit" => Self::unavailable(
-                task,
-                "no CAD/CAM/export/certification adapter is wired into the agent orchestrator in this \
-                 build; use the corresponding API endpoint, or implement the adapter",
-            ),
-            _ => Self::unavailable(
-                task,
-                "no implementation is registered for this command in this build; no result was \
-                 produced",
-            ),
+            // Every other command belongs to the host: it changes the document, runs a kernel,
+            // engine, CAM, export or certification adapter, or is an id this orchestrator does not
+            // know at all. The orchestrator cannot run those itself, so it asks the host's
+            // dispatcher and reports the dispatcher's own output or its refusal. The input
+            // arguments are passed through verbatim; nothing is defaulted on the caller's behalf.
+            _ => match dispatcher {
+                Some(dispatcher) => match dispatcher.execute(&task.command_id, &task.input_args) {
+                    Ok(output) => serde_json::json!({
+                        "status": "Success",
+                        "task_id": task.id,
+                        "command": task.command_id,
+                        "agent": task.assigned_agent,
+                        "output": output,
+                    }),
+                    Err(message) => Self::failed(task, &message),
+                },
+                None => Self::unavailable(
+                    task,
+                    "this command changes the document or runs a kernel/engine/CAM/export adapter, \
+                     and no command dispatcher was supplied to the orchestrator; run the workflow \
+                     from a host that has one, or call the command API directly",
+                ),
+            },
         }
     }
 
     /// Executes all tasks in the active task graph topologically until completion or unapproved gates.
     pub fn execute_all(
         &mut self,
+        auto_approve_sensitive: bool,
+    ) -> Result<WorkflowExecutionSummary, OrchestratorError> {
+        self.execute_all_with(None, auto_approve_sensitive)
+    }
+
+    /// [`Self::execute_all`] with the host's command dispatcher available to every step.
+    pub fn execute_all_with(
+        &mut self,
+        mut dispatcher: Option<&mut dyn CommandDispatcher>,
         auto_approve_sensitive: bool,
     ) -> Result<WorkflowExecutionSummary, OrchestratorError> {
         let mut loop_count = 0;
@@ -368,7 +426,14 @@ impl EngineeringOrchestrator {
                 break;
             }
 
-            self.execute_step()?;
+            match dispatcher.as_mut() {
+                Some(dispatcher) => {
+                    self.execute_step_with(Some(&mut **dispatcher))?;
+                }
+                None => {
+                    self.execute_step_with(None)?;
+                }
+            }
         }
 
         Ok(self.summary())

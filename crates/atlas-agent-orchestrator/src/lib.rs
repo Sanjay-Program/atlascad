@@ -26,7 +26,7 @@ pub use memory::{
     ConstraintRecord, ConstraintStatus, DesignDecisionRecord, DesignRevisionRecord, ProjectContext,
 };
 pub use model::{DeterministicEngineeringPlanner, ModelConfig, ModelProvider};
-pub use orchestrator::{EngineeringOrchestrator, WorkflowExecutionSummary};
+pub use orchestrator::{CommandDispatcher, EngineeringOrchestrator, WorkflowExecutionSummary};
 pub use pipeline::{
     EngineeringPipeline, EngineeringSpecification, IterativeOptimizationResult, MissingConstraint,
     RequirementAnalysis,
@@ -253,7 +253,9 @@ mod tests {
             cad_task
                 .error
                 .as_deref()
-                .is_some_and(|error| error.contains("no CAD"))
+                .is_some_and(|error| error.contains("no command dispatcher")),
+            "the refusal must say the host supplied no dispatcher, got {:?}",
+            cad_task.error
         );
 
         let cert_task = orch
@@ -268,6 +270,89 @@ mod tests {
             .map_err(|error| OrchestratorError::Internal(error.to_string()))?;
         assert!(!serialized.contains("CertifiedApproved"));
         assert!(!serialized.contains("ReadyForMachine"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_supplied_dispatcher_runs_the_command_and_its_refusal_is_carried_through()
+    -> Result<(), OrchestratorError> {
+        struct RecordingDispatcher {
+            seen: Vec<String>,
+        }
+
+        impl CommandDispatcher for RecordingDispatcher {
+            fn execute(
+                &mut self,
+                command_id: &str,
+                arguments: &serde_json::Value,
+            ) -> Result<serde_json::Value, String> {
+                self.seen.push(format!("{command_id}|{arguments}"));
+                if command_id == "cad.solid.box" {
+                    Ok(serde_json::json!({
+                        "status": "Created",
+                        "geometry": { "volume_mm3": 2400.0 }
+                    }))
+                } else {
+                    Err("this project has no solid to machine".into())
+                }
+            }
+        }
+
+        let mut orch = EngineeringOrchestrator::new("Dispatch_Test");
+        let mut graph = TaskGraph::new();
+        graph.add_task(EngineeringTask::new(
+            "t_box",
+            "Create the box body",
+            "cad_design",
+            "cad.solid.box",
+        ))?;
+        graph.add_task(
+            EngineeringTask::new(
+                "t_cam",
+                "Plan the toolpaths",
+                "cnc_machinist",
+                "cam.toolpaths.generate",
+            )
+            .with_dependency("t_box"),
+        )?;
+        orch.load_task_graph(graph)?;
+
+        let mut dispatcher = RecordingDispatcher { seen: Vec::new() };
+        let summary = orch.execute_all_with(Some(&mut dispatcher), false)?;
+
+        assert_eq!(
+            dispatcher.seen,
+            vec!["cad.solid.box|{}", "cam.toolpaths.generate|{}"],
+            "every dispatched task is passed its own command id and arguments"
+        );
+
+        let box_task = orch
+            .active_graph
+            .get_task("t_box")
+            .ok_or_else(|| OrchestratorError::TaskNotFound("t_box missing".into()))?;
+        assert_eq!(box_task.status, TaskStatus::Completed);
+        let result = box_task
+            .result
+            .as_ref()
+            .ok_or_else(|| OrchestratorError::TaskNotFound("box result missing".into()))?;
+        assert_eq!(result["output"]["geometry"]["volume_mm3"], 2400.0);
+
+        let cam_task = orch
+            .active_graph
+            .get_task("t_cam")
+            .ok_or_else(|| OrchestratorError::TaskNotFound("t_cam missing".into()))?;
+        assert_eq!(cam_task.status, TaskStatus::Failed);
+        assert_eq!(
+            cam_task.error.as_deref(),
+            Some("this project has no solid to machine"),
+            "the host's own message is reported unchanged"
+        );
+        assert!(cam_task.result.is_none());
+
+        assert_eq!(summary.completed_tasks, 1);
+        assert_eq!(summary.failed_tasks, 1);
+        assert_eq!(summary.execution_status, "Failed");
 
         Ok(())
     }

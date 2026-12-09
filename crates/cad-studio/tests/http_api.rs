@@ -12166,3 +12166,247 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
 
     Ok(())
 }
+
+/// A command that names a document mutation must perform it, and a solver command must return its
+/// own solver's numbers. Both are read back from the model, so a stub cannot pass this test.
+#[test]
+fn document_and_solver_commands_run_the_work_they_name() -> Result<(), Box<dyn std::error::Error>> {
+    // An empty document: the box command creates the first body itself.
+    let dir = TempDir::new()?;
+    let path = dir.path().join("command-mutations.zcad");
+    let project = cad_document::Project::new(
+        "command-mutations",
+        cad_contract::ids::DocumentId::new(1),
+        cad_contract::units::Unit::Millimeter,
+    );
+    project.save(&path)?;
+    let handle = start(project, path, 0)?;
+    let addr = handle.addr();
+
+    let box_cmd = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.box","arguments":{"width_mm":25.0,"height_mm":12.0,"depth_mm":8.0,"operation":"new_body"}}"#,
+    )?;
+    assert_eq!(box_cmd.status, 200, "box command: {:?}", box_cmd.body);
+    let box_json = json(&box_cmd)?;
+    let box_volume = box_json["output"]["geometry"]["volume_mm3"]
+        .as_f64()
+        .ok_or("box volume")?;
+    assert!(
+        (box_volume - 25.0 * 12.0 * 8.0).abs() < 1e-6,
+        "a 25x12x8 box is 2400 mm^3, got {box_volume}"
+    );
+
+    // The model really has it: the state carries the same measured volume and one body.
+    let state = json(&get(addr, "/api/state")?)?;
+    let state_volume = state["geometry"]["volume_mm3"]
+        .as_f64()
+        .ok_or("state volume")?;
+    assert!((state_volume - 2400.0).abs() < 1e-6);
+    assert_eq!(state["features"].as_array().ok_or("features")?.len(), 1);
+    let sketch_id = state["sketches"][0]["id"].as_u64().ok_or("sketch id")?;
+
+    // A cut that stops inside the body is rejected by the kernel. The command must report that
+    // refusal and leave the document exactly as it was, not return the last good volume as if the
+    // cut had happened.
+    let cut_cmd = post(
+        addr,
+        "/api/commands/execute",
+        &format!(
+            r#"{{"command_id":"cad.solid.extrude","arguments":{{"sketch_id":"{sketch_id}","depth_mm":1.0,"operation":"cut"}}}}"#
+        ),
+    )?;
+    assert_eq!(cut_cmd.status, 400, "cut command: {:?}", cut_cmd.body);
+    let cut_error = json(&cut_cmd)?;
+    assert!(
+        cut_error["error"]["message"]
+            .as_str()
+            .ok_or("cut error message")?
+            .contains("cannot be rebuilt"),
+        "the kernel's reason is reported: {cut_error}"
+    );
+    let after_cut = json(&get(addr, "/api/state")?)?;
+    assert!(
+        (after_cut["geometry"]["volume_mm3"]
+            .as_f64()
+            .ok_or("volume after cut")?
+            - 2400.0)
+            .abs()
+            < 1e-6,
+        "a refused edit changes nothing: {after_cut}"
+    );
+    assert!(
+        after_cut["failure"].is_null(),
+        "no failed feature is left behind"
+    );
+
+    // A join that clears the body rebuilds, and its measured volume is the union's.
+    let join_cmd = post(
+        addr,
+        "/api/commands/execute",
+        &format!(
+            r#"{{"command_id":"cad.solid.extrude","arguments":{{"sketch_id":"{sketch_id}","depth_mm":20.0,"operation":"join"}}}}"#
+        ),
+    )?;
+    assert_eq!(join_cmd.status, 200, "join command: {:?}", join_cmd.body);
+    let join_volume = json(&join_cmd)?["output"]["geometry"]["volume_mm3"]
+        .as_f64()
+        .ok_or("join volume")?;
+    let expected = 25.0 * 12.0 * 20.0;
+    assert!(
+        (join_volume - expected).abs() < expected * 1e-3,
+        "joining a 20 mm extrusion onto the same sketch gives the union's volume: expected {expected}, got {join_volume}"
+    );
+
+    // The material library resolves real entries and refuses unknown ones instead of echoing them.
+    let material = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"materials.assign","arguments":{"material_id":"aluminum.6061-t6"}}"#,
+    )?;
+    assert_eq!(material.status, 200);
+    let material_json = json(&material)?;
+    assert_eq!(material_json["output"]["status"], "Resolved");
+    assert_eq!(
+        material_json["output"]["material"]["youngs_modulus_mpa"],
+        68_900.0
+    );
+    let unknown_material = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"materials.assign","arguments":{"material_id":"unobtainium"}}"#,
+    )?;
+    assert_eq!(unknown_material.status, 400);
+
+    // Aerodynamics returns the solver's own metrics for the requested airspeed and angle.
+    let aero = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"sim.aerodynamics.solve","arguments":{"airspeed_m_s":80.0,"angle_of_attack_deg":6.0}}"#,
+    )?;
+    assert_eq!(aero.status, 200, "aero: {:?}", aero.body);
+    let aero_json = json(&aero)?;
+    let metrics = aero_json["output"]["scalar_metrics"]
+        .as_object()
+        .ok_or("aero metrics")?;
+    assert!(!metrics.is_empty(), "the solver must report its metrics");
+    let cl = metrics
+        .iter()
+        .find(|(key, _)| key.to_ascii_lowercase().contains("cl"))
+        .and_then(|(_, value)| value.as_f64())
+        .ok_or("lift coefficient")?;
+    assert!(cl > 0.0, "a positive angle of attack lifts: cl = {cl}");
+
+    // CAM plans against the real document instead of returning a fixed move count.
+    let cam = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cam.toolpaths.generate","arguments":{"operation":"facing","tool_diameter_mm":6.0}}"#,
+    )?;
+    assert_eq!(cam.status, 200, "cam: {:?}", cam.body);
+    let cam_json = json(&cam)?;
+    assert!(cam_json["output"]["moves_count"].as_u64().ok_or("moves")? > 0);
+    assert!(
+        cam_json["output"]["gcode"]
+            .as_str()
+            .ok_or("gcode")?
+            .contains('G')
+    );
+
+    // Slicing reports the layers it computed for this body's bounds.
+    let slice = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"additive.slice.generate","arguments":{"layer_height_mm":0.2}}"#,
+    )?;
+    assert_eq!(slice.status, 200, "slice: {:?}", slice.body);
+    let slice_json = json(&slice)?;
+    let layers = slice_json["output"]["layers"]
+        .as_array()
+        .ok_or("layers")?
+        .len();
+    assert!(layers > 0, "the slice must contain layers");
+
+    // An engineering change order is raised against the current revision and audited.
+    let eco = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"eco.submit","arguments":{"title":"Pocket the mounting face","description":"reduce mass"}}"#,
+    )?;
+    assert_eq!(eco.status, 200, "eco: {:?}", eco.body);
+    let eco_json = json(&eco)?;
+    assert!(
+        eco_json["output"]["eco_id"]
+            .as_str()
+            .ok_or("eco id")?
+            .starts_with("ECO-")
+    );
+    assert_eq!(eco_json["output"]["status"], "submitted_for_review");
+    let current = json(&get(addr, "/api/state")?)?;
+    assert_eq!(
+        eco_json["output"]["target_revision"],
+        current["revision"].as_u64().ok_or("revision")?,
+        "the order is raised against the revision the document is at"
+    );
+
+    Ok(())
+}
+
+/// A workflow task is dispatched to the command executor, so the run's task results are the work
+/// each command actually did. A stub would still produce the right shape here; the move count and
+/// the program are what distinguish it.
+#[test]
+fn workflow_tasks_run_through_the_studio_command_executor() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_dir, _path, handle) = fixture("workflow-dispatch", [40.0, 30.0, 20.0])?;
+    let addr = handle.addr();
+
+    let run = post(
+        addr,
+        "/api/agents/workflows/run_all",
+        r#"{"workflow_id":"cad_to_cnc","auto_approve":true}"#,
+    )?;
+    assert_eq!(run.status, 200, "run: {:?}", run.body);
+    let run_json = json(&run)?;
+    assert_eq!(run_json["summary"]["total_tasks"], 4);
+    assert_eq!(run_json["summary"]["completed_tasks"], 4);
+    assert_eq!(run_json["summary"]["failed_tasks"], 0);
+    assert_eq!(run_json["status"], "Completed");
+
+    let tasks = run_json["tasks"].as_object().ok_or("tasks")?;
+    let plan = &tasks["t1_plan"];
+    assert_eq!(plan["status"], "completed");
+    assert!(
+        plan["result"]["output"]["moves_count"]
+            .as_u64()
+            .ok_or("moves")?
+            > 0,
+        "the toolpath task carries the planner's own move count: {plan}"
+    );
+    let gcode = tasks["t3_gcode"]["result"]["output"]["gcode"]
+        .as_str()
+        .ok_or("gcode")?;
+    assert!(gcode.contains('G'));
+
+    // The sensitive command really went through the approval gate before it ran.
+    let approvals = json(&get(addr, "/api/agents/approvals")?)?;
+    let list = approvals["approvals"].as_array().ok_or("approvals")?;
+    assert!(
+        list.iter().any(|approval| approval["status"] == "approved"),
+        "the G-code emission was approved by the run's auto-approve flag: {approvals}"
+    );
+
+    // The command history names the orchestrator as the caller of the dispatched work.
+    let history = json(&get(addr, "/api/commands/history")?)?;
+    assert!(
+        history["history"]
+            .as_array()
+            .ok_or("history")?
+            .iter()
+            .any(|record| record["caller_identity"] == "agent_orchestrator"),
+        "dispatched commands are audited like any other command: {history}"
+    );
+
+    Ok(())
+}
