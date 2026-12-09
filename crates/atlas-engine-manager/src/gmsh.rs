@@ -8,7 +8,12 @@
 //! the caller gets an error and no metrics.
 //!
 //! The executable is discovered from `ATLAS_GMSH`, then `gmsh` on `PATH`. A rootless installation
-//! on Linux is available from conda-forge (`micromamba install -c conda-forge gmsh`).
+//! on Linux needs no package manager: the official `gmsh-4.13.1-Linux64.tgz` from `gmsh.info`
+//! extracts to a directory that runs as-is (`conda-forge` also packages it).
+//!
+//! [`mesh_document_with_geometry`] is the second path: it meshes the active document's own STL
+//! surface at the element size the caller asks for, and the tetrahedra it returns are the ones a
+//! structural solver runs on.
 
 use crate::process::{output_with_timeout, provenance};
 use serde::Serialize;
@@ -24,6 +29,8 @@ const EDGE_MM: f64 = 10.0;
 /// Target element size bounds in mm. Fixed values keep the generated mesh deterministic.
 const ELEMENT_SIZE_MIN_MM: f64 = 2.0;
 const ELEMENT_SIZE_MAX_MM: f64 = 4.0;
+/// Deepest surface subdivision applied before a requested size is left unmet: 2^6 = 64.
+const MAX_REFINE_LEVEL: u32 = 6;
 
 /// Verified result of meshing one document through `gmsh`.
 #[derive(Debug, Clone, Serialize)]
@@ -512,34 +519,53 @@ fn write_stl(triangles: &[Triangle]) -> Vec<u8> {
 ///
 /// Splitting a triangle at its edge midpoints keeps the surface geometrically identical, so a
 /// volume computed from the resulting tetrahedra is unchanged; only the resolution improves.
+///
+/// The subdivision level is chosen once for the whole surface and applied to every triangle.
+/// Splitting each triangle on its own would leave T-junctions wherever one triangle halves an edge
+/// its neighbour keeps whole: the surface stops being watertight and Gmsh rejects it
+/// (`PLC Error: A segment and a facet intersect`). A uniform level halves every shared edge on
+/// both of its triangles, so the subdivided surface still closes the same volume.
 fn refine_stl(stl: &[u8], max_edge_mm: f64, cap: usize) -> Result<Vec<Triangle>, String> {
     let triangles = read_stl(stl)?;
-    let mut refined = Vec::with_capacity(triangles.len().min(cap.max(1)));
-    for triangle in triangles {
-        subdivide(triangle, max_edge_mm, 0, cap, &mut refined);
+    let longest = triangles
+        .iter()
+        .flat_map(|triangle| {
+            let [a, b, c] = triangle.vertices;
+            [edge_length(a, b), edge_length(b, c), edge_length(c, a)]
+        })
+        .fold(0.0_f64, f64::max);
+    // Each level halves the longest edge, so the level that reaches `max_edge_mm` follows directly
+    // from the surface's longest edge. Levels stop at six (a 64-fold reduction) or where the next
+    // level would exceed `cap` triangles, leaving the mesher a coarser surface rather than an
+    // unbounded allocation.
+    let mut level = 0u32;
+    while level < MAX_REFINE_LEVEL && longest / 2f64.powi(level as i32) > max_edge_mm {
+        let next = level + 1;
+        let growing = triangles.len().saturating_mul(4usize.pow(next));
+        if growing > cap {
+            break;
+        }
+        level = next;
+    }
+    let mut refined = Vec::with_capacity(
+        triangles
+            .len()
+            .checked_mul(4usize.pow(level))
+            .unwrap_or(cap),
+    );
+    for triangle in &triangles {
+        subdivide_uniform(*triangle, level, &mut refined);
     }
     Ok(refined)
 }
 
-fn subdivide(
-    triangle: Triangle,
-    max_edge_mm: f64,
-    depth: u32,
-    cap: usize,
-    out: &mut Vec<Triangle>,
-) {
-    if out.len() >= cap || depth >= 6 {
+/// Split a triangle into four at its edge midpoints, `level` times over.
+fn subdivide_uniform(triangle: Triangle, level: u32, out: &mut Vec<Triangle>) {
+    if level == 0 {
         out.push(triangle);
         return;
     }
     let [a, b, c] = triangle.vertices;
-    let longest = edge_length(a, b)
-        .max(edge_length(b, c))
-        .max(edge_length(c, a));
-    if longest <= max_edge_mm {
-        out.push(triangle);
-        return;
-    }
     let ab = midpoint(a, b);
     let bc = midpoint(b, c);
     let ca = midpoint(c, a);
@@ -557,7 +583,7 @@ fn subdivide(
             vertices: [ab, bc, ca],
         },
     ] {
-        subdivide(child, max_edge_mm, depth + 1, cap, out);
+        subdivide_uniform(child, level - 1, out);
     }
 }
 
@@ -865,6 +891,95 @@ mod tests {
         // script has to hash the same on a second run.
         let again = run_geo_script(geo, Duration::from_secs(60)).map_err(std::io::Error::other)?;
         assert_eq!(again.provenance_hash, run.provenance_hash);
+        Ok(())
+    }
+
+    /// Twelve outward-wound triangles of the benchmark cube, as a binary STL.
+    fn cube_stl(edge_mm: f32) -> Vec<u8> {
+        let p = |x: f32, y: f32, z: f32| [x * edge_mm, y * edge_mm, z * edge_mm];
+        let corners = [
+            p(0.0, 0.0, 0.0),
+            p(1.0, 0.0, 0.0),
+            p(1.0, 1.0, 0.0),
+            p(0.0, 1.0, 0.0),
+            p(0.0, 0.0, 1.0),
+            p(1.0, 0.0, 1.0),
+            p(1.0, 1.0, 1.0),
+            p(0.0, 1.0, 1.0),
+        ];
+        let faces = [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        let triangles: Vec<Triangle> = faces
+            .iter()
+            .map(|face| Triangle {
+                vertices: [corners[face[0]], corners[face[1]], corners[face[2]]],
+            })
+            .collect();
+        write_stl(&triangles)
+    }
+
+    #[test]
+    fn document_meshing_honours_the_requested_element_size()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if discover_executable().is_none() {
+            eprintln!("SKIP: gmsh is not installed in this environment");
+            return Ok(());
+        }
+        let stl = cube_stl(10.0);
+        let volume_mm3 = 1000.0;
+        let coarse =
+            mesh_document_with_geometry(&stl, volume_mm3, Some(4.0), Duration::from_secs(120))
+                .map_err(std::io::Error::other)?
+                .0;
+        let fine =
+            mesh_document_with_geometry(&stl, volume_mm3, Some(1.5), Duration::from_secs(120))
+                .map_err(std::io::Error::other)?
+                .0;
+
+        // The size the caller asked for is reported back, not silently replaced.
+        assert_eq!(coarse.target_element_mm, 4.0);
+        assert_eq!(fine.target_element_mm, 1.5);
+        // A finer requested size must produce strictly more tetrahedra, otherwise the argument is
+        // being ignored and the reported size would be a false claim.
+        assert!(
+            fine.tetrahedra > coarse.tetrahedra,
+            "1.5 mm gave {} tetrahedra, 4.0 mm gave {}",
+            fine.tetrahedra,
+            coarse.tetrahedra
+        );
+        for mesh in [&coarse, &fine] {
+            assert!(mesh.nodes > 0);
+            assert!(mesh.tetrahedra > 0);
+            assert!(
+                mesh.volume_error_percent < 1.0,
+                "meshed volume {} against the model's {volume_mm3} is off by {:.4}%",
+                mesh.mesh_volume_mm3,
+                mesh.volume_error_percent
+            );
+            assert!(mesh.refined_triangles >= 12);
+            assert!(mesh.provenance_hash.starts_with("fnv1a64-"));
+        }
+        assert!((coarse.document_volume_mm3 - volume_mm3).abs() < 1e-9);
+
+        // A nonsensical size is refused by the adapter rather than quietly substituted.
+        let refused =
+            mesh_document_with_geometry(&stl, volume_mm3, Some(0.0), Duration::from_secs(5));
+        assert!(refused.is_err(), "a zero element size must be refused");
+        // A model with no positive volume cannot be meshed and says so.
+        let empty = mesh_document_with_geometry(&stl, 0.0, None, Duration::from_secs(5));
+        assert!(empty.is_err(), "a zero-volume document must be refused");
         Ok(())
     }
 

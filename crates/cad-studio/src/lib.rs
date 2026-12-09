@@ -84,6 +84,9 @@ pub enum StudioError {
     /// A capability exists in the API and UI but no adapter can perform it here. Refusing is the
     /// only honest answer: reporting a synthetic success would be a fabricated engineering result.
     Unavailable(String),
+    /// The engine is installed and ran, and it rejected the model or job it was given. That is a
+    /// failed computation (422) carrying the solver's own words, not a missing capability.
+    SolverRejected(String),
     Forbidden,
     /// Sharing is on and the request did not present the session token.
     Unauthorized,
@@ -109,7 +112,9 @@ impl std::fmt::Display for StudioError {
             StudioError::Json(message) => write!(f, "JSON: {message}"),
             StudioError::Io(message) => write!(f, "I/O: {message}"),
             StudioError::BadRequest(message) => write!(f, "{message}"),
-            StudioError::Unavailable(message) => write!(f, "{message}"),
+            StudioError::Unavailable(message) | StudioError::SolverRejected(message) => {
+                write!(f, "{message}")
+            }
             StudioError::Forbidden => f.write_str("request is not from this studio's origin"),
             StudioError::Unauthorized => {
                 f.write_str("this studio is shared; the request needs its access token")
@@ -193,6 +198,7 @@ impl StudioError {
             StudioError::PayloadTooLarge => 413,
             StudioError::UnsupportedMediaType => 415,
             StudioError::Unavailable(_) => 501,
+            StudioError::SolverRejected(_) => 422,
             StudioError::Kernel(_) => 422,
             StudioError::Project(error) => match error {
                 ProjectError::Invalid(_)
@@ -221,6 +227,7 @@ impl StudioError {
         match self {
             StudioError::BadRequest(_) => "bad_request",
             StudioError::Unavailable(_) => "unavailable",
+            StudioError::SolverRejected(_) => "solver_rejected",
             StudioError::Json(_) => "invalid_json",
             StudioError::Forbidden => "forbidden_origin",
             StudioError::Unauthorized => "unauthorized",
@@ -2828,7 +2835,12 @@ impl StudioState {
             target_element_mm,
             timeout,
         )
-        .map_err(StudioError::Unavailable)?;
+        .map_err(|message| {
+            engine_failure(
+                atlas_engine_manager::gmsh::discover_executable().is_some(),
+                message,
+            )
+        })?;
         let provenance_hash = result.provenance_hash.clone();
         Ok(serde_json::json!({
             "engine_id": "gmsh",
@@ -2875,14 +2887,24 @@ impl StudioState {
             None,
             timeout,
         )
-        .map_err(StudioError::Unavailable)?;
+        .map_err(|message| {
+            engine_failure(
+                atlas_engine_manager::gmsh::discover_executable().is_some(),
+                message,
+            )
+        })?;
         let solve = atlas_engine_manager::calculix::run_document_solve(
             &geometry.coordinates,
             &geometry.tetrahedra,
             pressure_mpa,
             timeout,
         )
-        .map_err(StudioError::Unavailable)?;
+        .map_err(|message| {
+            engine_failure(
+                atlas_engine_manager::calculix::discover_executable().is_some(),
+                message,
+            )
+        })?;
         let combined = format!("{}|{}", mesh_report.provenance_hash, solve.provenance_hash);
         Ok(serde_json::json!({
             "engine_id": "calculix",
@@ -2926,14 +2948,24 @@ impl StudioState {
             None,
             timeout,
         )
-        .map_err(StudioError::Unavailable)?;
+        .map_err(|message| {
+            engine_failure(
+                atlas_engine_manager::gmsh::discover_executable().is_some(),
+                message,
+            )
+        })?;
         let thermal = atlas_engine_manager::calculix::run_document_thermal(
             &geometry.coordinates,
             &geometry.tetrahedra,
             delta_c,
             timeout,
         )
-        .map_err(StudioError::Unavailable)?;
+        .map_err(|message| {
+            engine_failure(
+                atlas_engine_manager::calculix::discover_executable().is_some(),
+                message,
+            )
+        })?;
         let combined = format!(
             "{}|{}",
             mesh_report.provenance_hash, thermal.provenance_hash
@@ -20487,6 +20519,20 @@ fn to_json<T: Serialize>(status: u16, payload: &T) -> http::Response {
 
 fn json_response(status: u16, payload: serde_json::Value) -> http::Response {
     to_json(status, &payload)
+}
+
+/// Classify an engine adapter failure by whether the executable was there to run.
+///
+/// An adapter that reports failure before anything runs because its binary is missing is a missing
+/// capability (501). The same adapter failing with its binary installed means the solver ran and
+/// rejected the geometry or job, which is a failed computation (422): calling that "unavailable"
+/// would tell the caller to install a solver they already have.
+fn engine_failure(installed: bool, message: String) -> StudioError {
+    if installed {
+        StudioError::SolverRejected(message)
+    } else {
+        StudioError::Unavailable(message)
+    }
 }
 
 /// Map a job-execution failure onto the HTTP contract: an engine with no job adapter, or a solver
