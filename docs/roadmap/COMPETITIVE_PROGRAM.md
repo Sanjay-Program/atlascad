@@ -1,6 +1,6 @@
 # AtlasCAD Competitive Program
 
-**As of:** 2026-12-10. **Commit:** `5e7874b`.
+**As of:** 2026-12-10. **Commit:** `50aa04b` (M1 planar AP242 and M8 media shipped).
 
 This document turns the December 2026 competitor research into a sequenced program. It is written
 against what this repository verifies, not against marketing pages: the authoritative lists are
