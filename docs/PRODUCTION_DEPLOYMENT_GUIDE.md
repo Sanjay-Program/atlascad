@@ -87,7 +87,7 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["cad-studio", "--listen", "0.0.0.0:7519", "--file", "/data/workspace.atlas"]
 ```
 
-### 3.3 Verified deployment smoke (2026-11-30)
+### 3.3 Verified deployment smoke (2026-12-10)
 `deploy/build-image.sh` followed by `deploy/smoke.sh` was run against this tree on the development
 host and passed every step. That is the deployed shape, not a source-level check:
 

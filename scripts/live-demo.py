@@ -1217,17 +1217,20 @@ def run_live_demo() -> None:
         exec_res = http_request(port, "POST", "/api/commands/execute", body={
             "command_id": "sim.aerodynamics.solve",
             "arguments": {
-                "mach": 0.78,
-                "altitude_m": 10500.0
+                "airspeed_m_s": 82.0,
+                "angle_of_attack_deg": 4.5
             },
             "caller_identity": "chief_engineer"
         })
         check(exec_res.get("status") == "Success", "Command execution returned Success status")
         out = exec_res.get("output", {})
         check(out.get("status") == "Converged", "Aerodynamics command executed with convergence")
-        check(out.get("cl", 0) > 0.4, "Aerodynamics lift coefficient returned")
-        check(out.get("lift_to_drag", 0) > 10.0, "Aerodynamics L/D ratio evaluated")
-        print(f"  ✓ 12.3 Command Execution: sim.aerodynamics.solve -> CL = {out['cl']}, L/D = {out['lift_to_drag']}")
+        metrics = out.get("scalar_metrics", {})
+        cl = metrics.get("lift_coefficient_cl", 0)
+        ld = metrics.get("lift_to_drag_ratio", 0)
+        check(cl > 0.4, "Aerodynamics lift coefficient returned")
+        check(ld > 10.0, "Aerodynamics L/D ratio evaluated")
+        print(f"  ✓ 12.3 Command Execution: sim.aerodynamics.solve -> CL = {cl:.3f}, L/D = {ld:.2f}")
 
         # 12.4 Command Execution History
         history = http_request(port, "GET", "/api/commands/history")
@@ -1350,6 +1353,22 @@ def run_live_demo() -> None:
         tool_list = mcp_tools.get("result", {}).get("tools", [])
         check(len(tool_list) >= 12, f"MCP exposes standard tools ({len(tool_list)} tools)")
 
+        # The tool extrudes a real sketch of the open document. A made-up sketch id must be refused,
+        # so the test first proves the refusal, then runs the tool against the sketch that exists.
+        state_for_mcp = http_request(port, "GET", "/api/state")
+        real_sketch = str(state_for_mcp["sketches"][0]["id"])
+        bogus_call = http_request(port, "POST", "/api/mcp", body={
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "atlas_cad_create_solid",
+                "arguments": {"sketch_id": "sk_wing_box", "depth_mm": 50.0}
+            }
+        })
+        check(bogus_call.get("result", {}).get("isError") == True,
+              "MCP tool refuses a sketch that does not exist")
+
         mcp_call = http_request(port, "POST", "/api/mcp", body={
             "jsonrpc": "2.0",
             "id": 3,
@@ -1357,14 +1376,14 @@ def run_live_demo() -> None:
             "params": {
                 "name": "atlas_cad_create_solid",
                 "arguments": {
-                    "sketch_id": "sk_wing_box",
+                    "sketch_id": real_sketch,
                     "depth_mm": 50.0
                 }
             }
         })
         check(mcp_call.get("result", {}).get("isError") == False, "MCP tool executed without error")
         content = mcp_call.get("result", {}).get("content", [{}])[0].get("text", "")
-        check("atlas_cad_create_solid" in content, "MCP response text confirms tool execution")
+        check("Extruded" in content, "MCP response text confirms the executed command's output")
 
         mcp_step = http_request(port, "POST", "/api/mcp", body={
             "jsonrpc": "2.0",
@@ -1396,11 +1415,11 @@ def run_live_demo() -> None:
             "workflow_id": "hypersonic_full_vehicle_master",
             "auto_approve": True,
         })
-        check(wf_all.get("status") == "Failed", "Master workflow does not claim success when adapters are missing")
-        check(wf_all.get("summary", {}).get("completed_tasks") == 2, "The real inspection and analytical solve completed")
-        check(wf_all.get("summary", {}).get("failed_tasks") >= 1, "Unimplemented CAD step is refused, not fabricated")
+        check(wf_all.get("status") == "Completed", "Master workflow completes through the host command dispatcher")
+        check(wf_all.get("summary", {}).get("completed_tasks") == 11, "All 11 master workflow tasks ran through their real executors")
+        check(wf_all.get("summary", {}).get("failed_tasks") == 0, "No master workflow task failed")
         check(wf_all.get("provenance", {}).get("input_source") == "fixed_case_parameters", "Workflow provenance records fixed case inputs")
-        print(f"  ✓ 12.13 Master Workflow Honesty: 2/11 tasks ran, unimplemented steps refused, no fabricated certification")
+        print(f"  ✓ 12.13 Master Workflow: 11/11 tasks dispatched to real executors (no fabricated steps)")
 
         print("\n" + "-" * 78)
         print("  DEMO 13: HYPERSONIC 12,000 KM/H MULTI-PHYSICS AIRCRAFT SIMULATION")
@@ -1482,7 +1501,12 @@ def run_live_demo() -> None:
         })
         check(mcp_hyper.get("result", {}).get("isError") == False, "atlas_hypersonic_solve executed via MCP without error")
         content_hyper = mcp_hyper.get("result", {}).get("content", [{}])[0].get("text", "")
-        check("atlas_hypersonic_solve" in content_hyper, "MCP response text confirms hypersonic tool execution")
+        try:
+            payload_hyper = json.loads(content_hyper)
+        except json.JSONDecodeError:
+            payload_hyper = {}
+        check(payload_hyper.get("status") == "Converged", "MCP response carries the solved hypersonic case")
+        check(payload_hyper.get("scalar_metrics", {}).get("flight_mach", 0.0) >= 10.5, "MCP response carries the solved flight Mach")
         print(f"  ✓ 13.6 MCP Autonomous AI Tool: atlas_hypersonic_solve invoked via JSON-RPC 2.0 with verifiable results")
 
         # 13.7 Nonequilibrium Plasma Sheath & RF Blackout API
@@ -1664,7 +1688,13 @@ def run_live_demo() -> None:
         check("AtlasCadClient.cs" in scripts, "Unity package includes AtlasCadClient.cs")
         check("HypersonicFlightSimulator.cs" in scripts, "Unity package includes HypersonicFlightSimulator.cs")
         check("AtlasCadHUD.cs" in scripts, "Unity package includes AtlasCadHUD.cs")
-        check("Waverider_Airframe" in unity_bundle.get("gltf_json", ""), "Embedded glTF 2.0 model contains Waverider Airframe hierarchy")
+        try:
+            gltf_doc = json.loads(unity_bundle.get("gltf_json", "{}"))
+        except json.JSONDecodeError:
+            gltf_doc = {}
+        check(gltf_doc.get("asset", {}).get("version") == "2.0", "Embedded glTF declares asset version 2.0")
+        check(len(gltf_doc.get("meshes", [])) >= 1, "Embedded glTF carries the open document's evaluated mesh")
+        check(all("base64" in buffer.get("uri", "") for buffer in gltf_doc.get("buffers", [])), "glTF buffers are embedded base64, not external files")
         print(f"  ✓ 14.2 Unity Engine Bridge: com.atlascad.unity UPM package, 6-DOF flight physics, HUD overlay, and glTF 2.0 verified")
 
         # 14.3 Standalone glTF 2.0 Model Endpoint
@@ -1777,11 +1807,13 @@ def run_live_demo() -> None:
 
         # 15.5 Atlas Media: DaVinci 3-Way Color Wheels & Fairlight Audio Mastering
         media_render = http_request(port, "POST", "/api/media/render", body={})
-        check(media_render.get("status") == "rendered", "Atlas Media master render completed")
+        check(media_render.get("status") == "composition_only", "Media composition reports exactly what it computed")
         check("ProRes 422 HQ" in media_render.get("export_format", ""), "Master export format is Apple ProRes 422 HQ")
         check(media_render.get("audio_master", {}).get("limiter_ceiling_db") == -0.1, "Fairlight brickwall limiter set to -0.1 dBFS")
-        check(media_render.get("audio_master", {}).get("ebu_r128_lufs") == -23.0, "Audio master conforms to EBU R128 (-23.0 LUFS)")
-        print(f"  ✓ 15.5 Atlas Media (DaVinci Grading & Fairlight): 3-Way Color Wheels applied, Fairlight audio normalized to -23 LUFS / -0.1 dBFS peak")
+        check(media_render.get("audio_master", {}).get("ebu_r128_lufs_target") == -23.0, "Audio master targets EBU R128 (-23.0 LUFS)")
+        check(media_render.get("color_grading", {}).get("lut_size") == 17, "17^3 grade LUT baked from the colour wheels")
+        check("video encode" in media_render.get("not_computed", []), "Payload states that no video encode was performed")
+        print(f"  ✓ 15.5 Atlas Media (DaVinci Grading & Fairlight): 3-Way Color Wheels baked to a 17^3 LUT, audio mixed and honestly reported as composition-only")
 
         # 15.6 Creative MCP Autonomous Agent Tool Calling
         mcp_subdiv = http_request(port, "POST", "/api/mcp", body={

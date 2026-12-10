@@ -97,6 +97,33 @@ impl CommandRegistry {
             .collect()
     }
 
+    /// Fill in the defaults a command declares for arguments the caller omitted.
+    ///
+    /// The registry is the single source of these defaults: an executor reading `rate_constant_k`
+    /// gets the 0.05 the schema advertises, rather than `None` and a refusal that contradicts the
+    /// published contract.
+    pub fn resolve_arguments(
+        &self,
+        command_id: &str,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, CommandError> {
+        let schema = self
+            .commands
+            .get(command_id)
+            .ok_or_else(|| CommandError::CommandNotFound(command_id.to_string()))?;
+        let mut resolved = args.as_object().cloned().ok_or_else(|| {
+            CommandError::ValidationFailed("Command arguments must be a JSON object".to_string())
+        })?;
+        for argument in &schema.arguments {
+            if !resolved.contains_key(&argument.name)
+                && let Some(default) = &argument.default_value
+            {
+                resolved.insert(argument.name.clone(), default.clone());
+            }
+        }
+        Ok(serde_json::Value::Object(resolved))
+    }
+
     pub fn validate_call(
         &self,
         command_id: &str,
@@ -228,5 +255,91 @@ impl CommandRegistry {
         } else {
             &self.history[total - limit..]
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::CommandArgument;
+
+    fn registry_with_defaults() -> CommandRegistry {
+        let mut registry = CommandRegistry::new();
+        assert!(
+            registry
+                .register(
+                    CommandSchema::new(
+                        "test.solve",
+                        "Solve",
+                        "test command",
+                        CommandCategory::Simulation,
+                    )
+                    .with_argument(CommandArgument {
+                        name: "rate_constant_k".into(),
+                        arg_type: ArgumentType::Number,
+                        description: "rate constant".into(),
+                        required: false,
+                        default_value: Some(serde_json::json!(0.05)),
+                        validation_rules: vec![],
+                    })
+                    .with_argument(CommandArgument {
+                        name: "initial_concentration_m".into(),
+                        arg_type: ArgumentType::Number,
+                        description: "initial concentration".into(),
+                        required: true,
+                        default_value: None,
+                        validation_rules: vec![],
+                    }),
+                )
+                .is_ok(),
+            "the test command must register"
+        );
+        registry
+    }
+
+    #[test]
+    fn resolve_arguments_fills_declared_defaults() {
+        let registry = registry_with_defaults();
+        let resolved = registry.resolve_arguments(
+            "test.solve",
+            &serde_json::json!({"initial_concentration_m": 2.0}),
+        );
+        assert!(
+            resolved.is_ok(),
+            "resolve must accept a declared argument set"
+        );
+        let Ok(resolved) = resolved else { return };
+        assert_eq!(resolved["rate_constant_k"], serde_json::json!(0.05));
+        assert_eq!(resolved["initial_concentration_m"], serde_json::json!(2.0));
+    }
+
+    #[test]
+    fn resolve_arguments_keeps_caller_values() {
+        let registry = registry_with_defaults();
+        let resolved = registry.resolve_arguments(
+            "test.solve",
+            &serde_json::json!({"initial_concentration_m": 2.0, "rate_constant_k": 0.2}),
+        );
+        assert!(
+            resolved.is_ok(),
+            "resolve must accept a declared argument set"
+        );
+        let Ok(resolved) = resolved else { return };
+        assert_eq!(resolved["rate_constant_k"], serde_json::json!(0.2));
+    }
+
+    #[test]
+    fn resolve_arguments_refuses_unknown_command_and_non_object() {
+        let registry = registry_with_defaults();
+        assert!(
+            registry
+                .resolve_arguments("test.missing", &serde_json::json!({}))
+                .is_err()
+        );
+        assert!(
+            registry
+                .resolve_arguments("test.solve", &serde_json::json!([1]))
+                .is_err()
+        );
     }
 }

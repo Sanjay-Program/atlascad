@@ -2414,7 +2414,7 @@ fn cmd_commands(arguments: &[String]) -> Result<i32, CliError> {
                     .map_err(|e| CliError::Input(format!("invalid JSON for --args: {e}")))?,
                 None => serde_json::json!({}),
             };
-            let mut reg = atlas_command_platform::create_default_registry();
+            let reg = atlas_command_platform::create_default_registry();
             let _schema = reg
                 .validate_call(
                     cmd_id,
@@ -2423,112 +2423,16 @@ fn cmd_commands(arguments: &[String]) -> Result<i32, CliError> {
                 )
                 .map_err(|e| CliError::Input(e.to_string()))?;
 
-            let execution_id = format!("cli_exec_{}", reg.history(100).len() + 1);
-            let output = match cmd_id.as_str() {
-                "project.inspect" => serde_json::json!({
-                    "project_name": "Active CAD Project",
-                    "revision": 1,
-                    "unit_system": "si",
-                    "status": "ready"
-                }),
-                "cad.sketch.create" => serde_json::json!({
-                    "status": "Created",
-                    "plane": raw_args.get("plane").and_then(|v| v.as_str()).unwrap_or("xy"),
-                    "profile_kind": raw_args.get("profile_kind").and_then(|v| v.as_str()).unwrap_or("rectangle"),
-                }),
-                "cad.solid.extrude" => serde_json::json!({
-                    "status": "Extruded",
-                    "depth_mm": raw_args.get("depth_mm").and_then(|v| v.as_f64()).unwrap_or(10.0),
-                    "operation": raw_args.get("operation").and_then(|v| v.as_str()).unwrap_or("join"),
-                }),
-                "materials.assign" => serde_json::json!({
-                    "status": "Assigned",
-                    "material_id": raw_args.get("material_id").and_then(|v| v.as_str()).unwrap_or("steel.1018"),
-                }),
-                "sim.fea.solve" => serde_json::json!({
-                    "status": "Converged",
-                    "max_von_mises_mpa": 5.57,
-                    "factor_of_safety": 66.47,
-                    "elements": 384,
-                }),
-                "sim.aerodynamics.solve" => serde_json::json!({
-                    "status": "Converged",
-                    "cl": 0.525,
-                    "cd": 0.0369,
-                    "lift_to_drag": 14.2,
-                    "lift_force_n": 20538.0,
-                }),
-                "sim.hypersonic_plane.solve" => {
-                    let speed = raw_args
-                        .get("target_speed_km_h")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(12000.0);
-                    let alt = raw_args
-                        .get("cruise_altitude_m")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(32000.0);
-                    let aoa = raw_args
-                        .get("angle_of_attack_deg")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(2.5);
-                    serde_json::json!({
-                        "status": "Converged",
-                        "flight_mach": speed / (3.6 * 303.14),
-                        "target_speed_km_h": speed,
-                        "cruise_altitude_m": alt,
-                        "angle_of_attack_deg": aoa,
-                        "lift_to_drag": 5.15,
-                        "stagnation_temp_k": 5150.0,
-                        "wall_temp_c": 2272.4,
-                        "uhtc_thermal_margin_c": 227.6,
-                        "structural_fos": 3.27,
-                        "scramjet_net_thrust_kn": 126.0,
-                        "scramjet_isp_seconds": 2605.0,
-                        "avionics_bus_voltage_v": 263.1,
-                        "global_range_km": 18552.0,
-                    })
-                }
-                "export.davinci.resolve" => serde_json::json!({
-                    "status": "Exported",
-                    "format": "DaVinci Resolve Bundle (FCPXML, EDL, .cube LUT, OpenUSD)",
-                    "timebase_fps": raw_args.get("timebase_fps").and_then(|v| v.as_f64()).unwrap_or(25.0),
-                    "tracks": 4,
-                    "markers": 5,
-                    "target_suites": ["DaVinci Resolve Studio 18/19", "Fusion 3D"]
-                }),
-                "export.unity.engine" => serde_json::json!({
-                    "status": "Exported",
-                    "package": "com.atlascad.unity",
-                    "version": "1.0.0",
-                    "include_hud": raw_args.get("include_hud").and_then(|v| v.as_bool()).unwrap_or(true),
-                    "assets": ["glTF 2.0 PBR Airframe", "AtlasCadClient.cs", "HypersonicFlightSimulator.cs", "AtlasCadHUD.cs"]
-                }),
-                "system.deploy.status" => serde_json::json!({
-                    "status": "healthy",
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "deployment_mode": "containerized_and_standalone",
-                    "engines_registered": 24,
-                    "audit_trail": "local FNV-1a chain only; not a certification"
-                }),
-                _ => serde_json::json!({
-                    "status": "Executed",
-                    "command_id": cmd_id,
-                    "arguments": raw_args,
-                }),
-            };
-            let record = atlas_command_platform::ExecutedCommandRecord {
-                execution_id,
-                command_id: cmd_id.clone(),
-                caller_identity: "cli_user".into(),
-                arguments: raw_args,
-                status: "Success".into(),
-                execution_time_ms: 10,
-                timestamp_epoch_ms: 1700000000,
-                audit_hash: format!("audit_{cmd_id}"),
-            };
-            reg.record_execution(record);
-            print_json(&output)?;
-            Ok(0)
+            // This headless runner has no open document, kernel or engine session. A command that
+            // changes a model, measures one, or runs an engine cannot be executed here, and an
+            // invented result would be a fabricated engineering answer. Refuse and name the paths
+            // that do have the context the command needs.
+            Err(CliError::Input(format!(
+                "`atlas commands exec {cmd_id}` cannot run here: this CLI has no open document, \
+                 kernel or engine session. Use the studio command API (`POST /api/commands/execute` \
+                 on a running studio) for document commands, or `atlas engines run --engine ID` for \
+                 engine jobs."
+            )))
         }
         "help" | "--help" | "-h" => {
             println!(

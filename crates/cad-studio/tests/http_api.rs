@@ -6327,10 +6327,16 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
     let render_resp = post(addr, "/api/media/render", r#"{}"#)?;
     assert_eq!(render_resp.status, 200);
     let render_json = json(&render_resp)?;
-    assert_eq!(render_json["status"], "rendered");
+    assert_eq!(render_json["status"], "composition_only");
     assert_eq!(
         render_json["export_format"],
         "ProRes 422 HQ / OpenTimelineIO"
+    );
+    assert_eq!(render_json["color_grading"]["lut_size"], 17);
+    assert!(
+        render_json["not_computed"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item == "video encode"))
     );
 
     // 41. Hypersonic Panel Flutter Aeroelastic Stability API

@@ -173,6 +173,40 @@ pub struct CubeLut3D {
 }
 
 impl CubeLut3D {
+    /// Bake a colour grade into a cubic lattice.
+    ///
+    /// Every lattice point is pushed through [`ThreeWayColorGrade::apply_to_pixel`], the same
+    /// function the compositor uses on frames, so sampling the LUT reproduces the grade it was
+    /// built from. `size` is the edge length of the cube (17 is the usual Resolve size).
+    pub fn from_grade(title: impl Into<String>, size: usize, grade: &ThreeWayColorGrade) -> Self {
+        let mut lut = Self::new(title, size.max(2));
+        let max = (lut.size - 1) as f64;
+        let mut index = 0;
+        for b in 0..lut.size {
+            for g in 0..lut.size {
+                for r in 0..lut.size {
+                    let px = [r as f64 / max, g as f64 / max, b as f64 / max, 1.0];
+                    let out = grade.apply_to_pixel(px);
+                    lut.table[index] = [out[0], out[1], out[2]];
+                    index += 1;
+                }
+            }
+        }
+        lut
+    }
+
+    /// Serialise to the Adobe/Resolve `.cube` text format.
+    pub fn to_cube(&self) -> String {
+        let mut out = String::with_capacity(self.table.len() * 24 + 64);
+        out.push_str(&format!("TITLE \"{}\"\n", self.title));
+        out.push_str(&format!("LUT_3D_SIZE {}\n", self.size));
+        out.push_str("DOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n");
+        for rgb in &self.table {
+            out.push_str(&format!("{:.6} {:.6} {:.6}\n", rgb[0], rgb[1], rgb[2]));
+        }
+        out
+    }
+
     pub fn new(title: impl Into<String>, size: usize) -> Self {
         let count = size * size * size;
         Self {
@@ -302,6 +336,54 @@ mod tests {
         let px = [0.5, 0.5, 0.5, 1.0];
         let graded = grade.apply_to_pixel(px);
         assert!(graded[0] > graded[2], "Red should be boosted over Blue");
+    }
+
+    #[test]
+    fn test_baked_lut_matches_direct_grade() {
+        let grade = ThreeWayColorGrade {
+            lift: [-0.02, -0.01, 0.0],
+            gamma: [1.05, 1.0, 0.95],
+            gain: [1.15, 1.05, 0.9],
+            saturation: 1.2,
+            ..Default::default()
+        };
+        let lut = CubeLut3D::from_grade("grade", 17, &grade);
+        assert_eq!(lut.table.len(), 17 * 17 * 17);
+
+        // Every lattice point must be the graded value, not a nearby approximation.
+        for (index, rgb) in lut.table.iter().enumerate() {
+            let r = index % 17;
+            let g = (index / 17) % 17;
+            let b = index / (17 * 17);
+            let expected =
+                grade.apply_to_pixel([r as f64 / 16.0, g as f64 / 16.0, b as f64 / 16.0, 1.0]);
+            for channel in 0..3 {
+                assert!((rgb[channel] - expected[channel]).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn test_cube_round_trip_preserves_grade() {
+        let grade = ThreeWayColorGrade {
+            gain: [1.3, 1.0, 0.7],
+            saturation: 0.8,
+            ..Default::default()
+        };
+        let baked = CubeLut3D::from_grade("round-trip", 9, &grade);
+        let text = baked.to_cube();
+        assert!(text.starts_with("TITLE \"round-trip\""));
+        assert!(text.contains("LUT_3D_SIZE 9"));
+
+        let parsed = CubeLut3D::parse_cube(&text);
+        assert!(parsed.is_ok(), "baked cube text must parse");
+        let Ok(parsed) = parsed else { return };
+        assert_eq!(parsed.size, 9);
+        let sampled = parsed.sample(0.5, 0.5, 0.5);
+        let direct = grade.apply_to_pixel([0.5, 0.5, 0.5, 1.0]);
+        for channel in 0..3 {
+            assert!((sampled[channel] - direct[channel]).abs() < 1e-5);
+        }
     }
 
     #[test]

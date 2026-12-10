@@ -9987,6 +9987,18 @@ namespace AtlasCAD.Unity
             .map_err(|e| StudioError::BadRequest(e.to_string()))?
             .clone();
 
+        // Apply the defaults the command declares, so every executor sees the same arguments the
+        // schema (and the MCP tool) promises.
+        let request = CommandExecuteRequest {
+            command_id: req.command_id.clone(),
+            arguments: self
+                .command_registry
+                .resolve_arguments(&req.command_id, &req.arguments)
+                .map_err(|e| StudioError::BadRequest(e.to_string()))?,
+            caller_identity: req.caller_identity.clone(),
+        };
+        let req = &request;
+
         let execution_id = format!("cmd_exec_{}", self.command_registry.history(1000).len() + 1);
 
         let output = match req.command_id.as_str() {
@@ -14587,6 +14599,68 @@ namespace AtlasCAD.Unity
         &mut self,
         req: &atlas_agent_orchestrator::McpRequest,
     ) -> Result<serde_json::Value, StudioError> {
+        // A tool that names a command this studio can execute runs through the same command
+        // executor the API and the orchestrator use. The orchestrator's own MCP server handles the
+        // engine tools and answers every other declared tool with `isError`, so a document tool is
+        // either executed here or reports that nothing ran; it never returns a synthetic result.
+        if req.method == "tools/call"
+            && let Some(command_id) = req
+                .params
+                .get("name")
+                .and_then(|name| name.as_str())
+                .and_then(|name| self.mcp_command_for_tool(name))
+        {
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let (text, is_error) = match self.dispatch_orchestrated_command(&command_id, &arguments)
+            {
+                Ok(output) => (output.to_string(), false),
+                Err(message) => (message, true),
+            };
+            return Ok(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "result": {
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": is_error,
+                }
+            }));
+        }
+        // Creative tools have no command id: they are methods on this studio, so they are called
+        // directly. A failure is reported as `isError` with the reason, never as a success.
+        if req.method == "tools/call"
+            && let Some(tool) = req.params.get("name").and_then(|name| name.as_str())
+        {
+            let arguments = req
+                .params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let direct = match tool {
+                "atlas_create_subdivide" => Some(self.mcp_subdivide(&arguments)),
+                "atlas_create_sculpt" => Some(self.mcp_sculpt(&arguments)),
+                "atlas_realtime_scene_spawn" => Some(self.mcp_scene_spawn(&arguments)),
+                "atlas_media_color_grade" => Some(self.mcp_color_grade(&arguments)),
+                _ => None,
+            };
+            if let Some(result) = direct {
+                let (text, is_error) = match result {
+                    Ok(value) => (value.to_string(), false),
+                    Err(message) => (message, true),
+                };
+                return Ok(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": req.id,
+                    "result": {
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": is_error,
+                    }
+                }));
+            }
+        }
         let resp = atlas_agent_orchestrator::McpServer::handle_rpc(req)
             .map_err(|e| StudioError::BadRequest(e.to_string()))?;
         serde_json::to_value(&resp).map_err(|e| StudioError::Json(e.to_string()))
@@ -14668,6 +14742,114 @@ namespace AtlasCAD.Unity
         }))
     }
 
+    fn mcp_triplet(
+        arguments: &serde_json::Value,
+        key: &str,
+        default: [f64; 3],
+    ) -> Result<[f64; 3], String> {
+        match arguments.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(default),
+            Some(serde_json::Value::Array(values)) => {
+                if values.len() != 3 {
+                    return Err(format!("`{key}` must be an array of three numbers"));
+                }
+                let mut out = [0.0_f64; 3];
+                for (index, value) in values.iter().enumerate() {
+                    out[index] = value
+                        .as_f64()
+                        .ok_or_else(|| format!("`{key}[{index}]` must be a number"))?;
+                }
+                Ok(out)
+            }
+            Some(_) => Err(format!("`{key}` must be an array of three numbers")),
+        }
+    }
+
+    fn mcp_subdivide(&self, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let mesh_id = arguments
+            .get("mesh_id")
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.trim().is_empty())
+            .ok_or("`mesh_id` is required and must not be blank")?;
+        let levels = arguments
+            .get("subdiv_levels")
+            .or_else(|| arguments.get("levels"))
+            .and_then(|value| value.as_u64())
+            .unwrap_or(1);
+        if !(1..=3).contains(&levels) {
+            return Err("`subdiv_levels` must be an integer between 1 and 3".into());
+        }
+        self.create_subdivide(mesh_id, levels as u32)
+            .map_err(|error| error.to_string())
+    }
+
+    fn mcp_sculpt(&self, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let brush = arguments
+            .get("brush")
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.trim().is_empty())
+            .ok_or("`brush` is required")?;
+        let radius = arguments
+            .get("radius")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.5);
+        let strength = arguments
+            .get("strength")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.5);
+        if !(0.1..=5.0).contains(&radius) {
+            return Err("`radius` must be within 0.1..=5.0".into());
+        }
+        if !(0.01..=2.0).contains(&strength) {
+            return Err("`strength` must be within 0.01..=2.0".into());
+        }
+        let known = [
+            "draw", "clay", "smooth", "flatten", "inflate", "pinch", "crease", "grab",
+        ];
+        if !known.contains(&brush.to_ascii_lowercase().as_str()) {
+            return Err(format!(
+                "unknown brush `{brush}`; expected one of {}",
+                known.join(", ")
+            ));
+        }
+        self.create_sculpt(brush, radius, strength)
+            .map_err(|error| error.to_string())
+    }
+
+    fn mcp_scene_spawn(&self, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let name = arguments
+            .get("name")
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.trim().is_empty())
+            .ok_or("`name` is required and must not be blank")?;
+        let mesh_id = arguments.get("mesh_id").and_then(|value| value.as_str());
+        let position = Self::mcp_triplet(arguments, "position", [0.0, 0.0, 0.0])?;
+        if position.iter().any(|value| !value.is_finite()) {
+            return Err("`position` values must be finite numbers".into());
+        }
+        self.realtime_scene_spawn(name, mesh_id, position)
+            .map_err(|error| error.to_string())
+    }
+
+    fn mcp_color_grade(&self, arguments: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let lift = Self::mcp_triplet(arguments, "lift", [0.0, 0.0, 0.0])?;
+        let gamma = Self::mcp_triplet(arguments, "gamma", [1.0, 1.0, 1.0])?;
+        let gain = Self::mcp_triplet(arguments, "gain", [1.0, 1.0, 1.0])?;
+        let saturation = arguments
+            .get("saturation")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(1.0);
+        // `offset` is part of the grade but not of this tool's schema; a supplied value is refused
+        // rather than silently ignored.
+        if arguments.get("offset").is_some() {
+            return Err(
+                "`offset` is not supported by atlas_media_color_grade; use lift/gamma/gain".into(),
+            );
+        }
+        self.media_color_grade(lift, gamma, gain, saturation)
+            .map_err(|error| error.to_string())
+    }
+
     fn realtime_scene_build(&self, name: &str) -> Result<serde_json::Value, StudioError> {
         let mut scene = atlas_scene_graph::Scene::new(name);
         let mut root =
@@ -14703,6 +14885,138 @@ namespace AtlasCAD.Unity
             },
             "ecs_components": ["Transform", "MeshComponent", "LightComponent", "TelemetryComponent", "PhysicsBodyComponent"],
             "status": "built",
+        }))
+    }
+
+    /// Spawn one entity into a fresh ECS scene and report the scene's measured state.
+    ///
+    /// The node exists only for the lifetime of this call: the studio has no persistent realtime
+    /// world, so the payload says `scene_scope: "call"` rather than implying a running simulation.
+    fn realtime_scene_spawn(
+        &self,
+        name: &str,
+        mesh_id: Option<&str>,
+        position: [f64; 3],
+    ) -> Result<serde_json::Value, StudioError> {
+        if name.trim().is_empty() {
+            return Err(StudioError::BadRequest(
+                "scene entity name must not be blank".into(),
+            ));
+        }
+        let mut scene = atlas_scene_graph::Scene::new("runtime_spawn");
+        let mut root = atlas_scene_graph::SceneNode::new("root", "Runtime Root");
+        root.local_transform.position = [0.0, 0.0, 0.0];
+        let root_id = scene
+            .add_node(root, None)
+            .map_err(|e| StudioError::BadRequest(e.to_string()))?;
+
+        let mut node = atlas_scene_graph::SceneNode::new("spawned", name);
+        node.local_transform.position = position;
+        if let Some(mesh_id) = mesh_id {
+            node.mesh = Some(atlas_scene_graph::MeshComponent {
+                mesh_id: mesh_id.to_string(),
+                material_id: None,
+                cast_shadows: true,
+                receive_shadows: true,
+                bounds: atlas_scene_graph::Aabb::new([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            });
+        }
+        let node_id = scene
+            .add_node(node, Some(&root_id))
+            .map_err(|e| StudioError::BadRequest(e.to_string()))?;
+        let bounds = scene.compute_world_bounds(&root_id);
+
+        Ok(serde_json::json!({
+            "scene_name": scene.name,
+            "spawned_node": node_id,
+            "entity": name,
+            "mesh_id": mesh_id,
+            "position": position,
+            "node_count": scene.nodes.len(),
+            "bounds": {
+                "min": bounds.min,
+                "max": bounds.max,
+                "center": bounds.center(),
+            },
+            "scene_scope": "call",
+            "status": "spawned",
+        }))
+    }
+
+    /// Bake a three-way colour grade into a real `.cube` LUT and report what was computed.
+    fn media_color_grade(
+        &self,
+        lift: [f64; 3],
+        gamma: [f64; 3],
+        gain: [f64; 3],
+        saturation: f64,
+    ) -> Result<serde_json::Value, StudioError> {
+        let finite = |values: &[f64; 3]| values.iter().all(|v| v.is_finite());
+        if !finite(&lift) || !finite(&gamma) || !finite(&gain) || !saturation.is_finite() {
+            return Err(StudioError::BadRequest(
+                "colour grade values must be finite numbers".into(),
+            ));
+        }
+        if lift.iter().any(|v| !(-1.0..=1.0).contains(v)) {
+            return Err(StudioError::BadRequest(
+                "lift channels must be within -1.0..=1.0".into(),
+            ));
+        }
+        if gamma.iter().any(|v| !(0.1..=10.0).contains(v)) {
+            return Err(StudioError::BadRequest(
+                "gamma channels must be within 0.1..=10.0".into(),
+            ));
+        }
+        if gain.iter().any(|v| !(0.0..=10.0).contains(v)) {
+            return Err(StudioError::BadRequest(
+                "gain channels must be within 0.0..=10.0".into(),
+            ));
+        }
+        if !(0.0..=4.0).contains(&saturation) {
+            return Err(StudioError::BadRequest(
+                "saturation must be within 0.0..=4.0".into(),
+            ));
+        }
+
+        let grade = atlas_compositor::ThreeWayColorGrade {
+            lift,
+            gamma,
+            gain,
+            offset: [0.0, 0.0, 0.0],
+            saturation,
+        };
+        let lut = atlas_compositor::CubeLut3D::from_grade("atlascad-grade", 17, &grade);
+        let cube = lut.to_cube();
+
+        let mut samples = Vec::with_capacity(3);
+        for input in [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]] {
+            let direct = grade.apply_to_pixel([input[0], input[1], input[2], 1.0]);
+            let sampled = lut.sample(input[0], input[1], input[2]);
+            let error = (0..3)
+                .map(|c| (sampled[c] - direct[c]).abs())
+                .fold(0.0_f64, f64::max);
+            samples.push(serde_json::json!({
+                "input": input,
+                "output": [direct[0], direct[1], direct[2]],
+                "max_error": error,
+            }));
+        }
+
+        Ok(serde_json::json!({
+            "status": "baked",
+            "lut_title": lut.title,
+            "lut_size": lut.size,
+            "lut_entries": lut.table.len(),
+            "cube_bytes": cube.len(),
+            "format": "Adobe/Resolve .cube (3D, domain 0..1)",
+            "grade": {
+                "lift": lift,
+                "gamma": gamma,
+                "gain": gain,
+                "saturation": saturation,
+            },
+            "samples": samples,
+            "scope": "grade baked and sampled in this call; no video frame was decoded or written",
         }))
     }
 
@@ -14762,6 +15076,8 @@ namespace AtlasCAD.Unity
             offset: [0.0, 0.0, 0.0],
             saturation: 1.12,
         };
+        let lut = atlas_compositor::CubeLut3D::from_grade("hypersonic-aerothermal", 17, &grade);
+        let cube = lut.to_cube();
 
         let mut mixer = atlas_audio::AudioMixer::new();
         let _t1 = mixer.add_track("Supersonic Scramjet Roar");
@@ -14782,20 +15098,25 @@ namespace AtlasCAD.Unity
                 "gain": grade.gain,
                 "saturation": grade.saturation,
                 "lut_cube": "hypersonic-aerothermal.cube",
+                "lut_size": lut.size,
+                "lut_bytes": cube.len(),
             },
             "audio_master": {
                 "sample_rate": mix_res.sample_rate,
                 "channels": mix_res.channel_count(),
+                "mixed_samples": mix_res.channels.iter().map(|channel| channel.len()).sum::<usize>(),
                 "limiter_ceiling_db": -0.1,
-                "ebu_r128_lufs": -23.0,
+                "ebu_r128_lufs_target": -23.0,
+                "measured_lufs": null,
             },
-            "deliverables": [
-                "hypersonic-commercial-master.mov",
-                "hypersonic-timeline.otio",
-                "hypersonic-timeline.fcpxml",
-                "hypersonic-aerothermal.cube"
+            // No video frame is decoded or encoded here. The payload says so instead of listing
+            // deliverables that do not exist.
+            "computed": [
+                "stereo audio mix of two 4,800-sample buffers",
+                "17^3 grade LUT (Adobe/Resolve .cube)",
             ],
-            "status": "rendered",
+            "not_computed": ["video encode", "frame render", "loudness measurement"],
+            "status": "composition_only",
         }))
     }
 
@@ -20477,6 +20798,102 @@ fn axis_for(name: &str) -> Result<RevolveAxis, StudioError> {
             "unknown revolve axis `{other}`; expected vertical or horizontal"
         ))),
     }
+}
+
+/// The command an MCP tool runs, when this host can execute it.
+///
+/// Aliases cover tools whose name does not spell their command. Everything else resolves by name:
+/// `atlas_sim_hydraulic_pump` matches `sim.hydraulic.pump` once dots and underscores are ignored,
+/// and only an unambiguous match is accepted. A tool with no single command is answered by the
+/// orchestrator's MCP server, which refuses it because no executor is wired.
+fn mcp_command_alias(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "atlas_project_create" => "project.create",
+        "atlas_project_inspect" => "project.inspect",
+        "atlas_cad_create_sketch" => "cad.sketch.create",
+        "atlas_cad_create_solid" => "cad.solid.extrude",
+        "atlas_material_assign" => "materials.assign",
+        "atlas_mesh_generate" => "mesh.generate",
+        "atlas_additive_slice" => "additive.slice.generate",
+        "atlas_cnc_prepare" => "cam.toolpaths.generate",
+        "atlas_report_generate" => "report.certification.generate",
+        "atlas_hypersonic_solve" => "sim.hypersonic_plane.solve",
+        "atlas_hypersonic_plasma" => "sim.hypersonic.plasma",
+        "atlas_hypersonic_thermal" => "sim.hypersonic.thermal",
+        "atlas_hypersonic_scramjet" => "sim.hypersonic.scramjet",
+        "atlas_hypersonic_creep" => "sim.hypersonic.creep",
+        "atlas_export_davinci" => "export.davinci.resolve",
+        "atlas_export_unity" => "export.unity.engine",
+        "atlas_export_step" => "export.step.cad",
+        "atlas_export_threemf" => "export.threemf.additive",
+        "atlas_deploy_status" => "system.deploy.status",
+        "atlas_chemical_acid_base" => "sim.chemical.acid_base",
+        "atlas_chemical_species_catalog" => "sim.chemical.species_catalog",
+        "atlas_chemical_kinetics" => "sim.chemical.kinetics",
+        "atlas_cad_sheet_metal_unfold" => "cad.sheet_metal.unfold",
+        "atlas_cad_hardware_fastener" => "cad.hardware.fastener",
+        "atlas_additive_process_profile" => "additive.process_profile.solve",
+        "atlas_acoustics_outdoor_noise" => "sim.acoustics.outdoor_noise",
+        "atlas_cad_hardware_spring" => "cad.hardware.spring",
+        "atlas_cad_hardware_gear_pair" => "cad.hardware.gear_pair",
+        "atlas_cam_cutting_force" => "cam.physics.cutting_force",
+        "atlas_electrical_short_circuit" => "sim.electrical.short_circuit",
+        "atlas_building_daylight_factor" => "sim.building.daylight_factor",
+        "atlas_cad_hardware_shaft_key" => "cad.hardware.shaft_key",
+        "atlas_sim_pressure_vessel" => "sim.pressure_vessel.asme",
+        "atlas_sim_psychrometrics" => "sim.thermal.psychrometrics",
+        "atlas_sim_civil_hydrology" => "sim.civil.hydrology",
+        "atlas_sim_fracture_lefm" => "sim.structural.fracture",
+        "atlas_sim_rotordynamics" => "sim.rotordynamics.api617",
+        "atlas_cam_welding_metallurgy" => "cam.welding.metallurgy",
+        "atlas_sim_chemical_distillation" => "sim.chemical.distillation",
+        "atlas_sim_pcb_thermal" => "sim.ecad.pcb_thermal",
+        "atlas_sim_structural_connections" => "sim.structural.connections",
+        "atlas_civil_buckling" => "sim.civil.frame_buckling",
+        "atlas_chemical_vle" => "sim.chemical.vle_flash",
+        "atlas_sim_timber_fire" => "sim.structural.timber_fire",
+        "atlas_sim_gas_compression" => "sim.thermal.gas_compression",
+        "atlas_sim_heat_exchanger_rating" => "sim.thermal.heat_exchanger_rating",
+        "atlas_sim_geotechnical_bearing" => "sim.civil.geotechnical_bearing",
+        "atlas_hypersonic_magnet" => "sim.hypersonic.hts_magnet",
+        _ => return None,
+    })
+}
+
+impl StudioState {
+    /// Resolve an MCP tool name to the one command this host would run for it.
+    fn mcp_command_for_tool(&self, tool: &str) -> Option<String> {
+        if let Some(alias) = mcp_command_alias(tool) {
+            return Some(alias.to_string());
+        }
+        let key = command_name_key(tool.strip_prefix("atlas_").unwrap_or(tool));
+        if key.is_empty() {
+            return None;
+        }
+        let mut matches: Vec<String> = self
+            .command_registry
+            .discover(None)
+            .into_iter()
+            .map(|schema| schema.id)
+            .filter(|id| {
+                let id_key = command_name_key(id);
+                id_key == key || id_key.ends_with(&key)
+            })
+            .collect();
+        if matches.len() == 1 {
+            matches.pop()
+        } else {
+            None
+        }
+    }
+}
+
+/// Lowercase alphanumerics only, so `sim.hydraulic.pump` and `sim_hydraulic_pump` compare equal.
+fn command_name_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 fn operation_for(name: &str) -> Result<ExtrudeOperation, StudioError> {
