@@ -21,14 +21,15 @@ a plausible payload is not done.
 | Modelling | Parametric feature tree, sketch profiles, extrude/join/cut/revolve, multi-body, mass properties, patterns, drawing editor, DXF/PDF | 3D fillet/chamfer/shell/sweep/loft, analytic STEP surfaces, direct modelling |
 | Assemblies | Bill of materials, interference checks, clearance reports | Mates/joints, motion, exploded views, assembly drawings |
 | Documentation | Plan drawing, dimensions, DXF/PDF export, GD&T data model only if present in the drawing document | GD&T annotation UI and semantic export, weld/finish symbols, revision tables |
-| Exchange | STEP AP203/AP214 tessellated export, STL, 3MF, glTF 2.0, Unity package | Analytic STEP AP242, IGES, Parasolid/ACIS import, round-trip with commercial readers |
+| Exchange | STEP AP214 faceted export/import, **AP242 analytic export for planar bodies** (OCCT-verified: 6 faces, 1000.000000 mm³ for a cube), STL, 3MF, glTF 2.0, Unity package | AP242 for revolved/B-spline bodies, IGES, Parasolid/ACIS import |
 | Simulation | Linear static, modal, steady-state thermal, 27 analytical domains, real CalculiX/gmsh/ngspice adapters with honest refusal | Nonlinear, buckling FEA, CFD, 5-axis machine simulation |
 | CAM | 2.5D/3-axis toolpaths, feeds/speeds, tool wear, postprocessors, 5-axis kinematic output | 5-axis simultaneous collision-checked toolpaths, turning, nesting |
 | Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
 | Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO | Video encode/decode, loudness measurement |
 
-Verified evidence at this commit: 1,072 workspace tests in 119 suites, 63/63 studio HTTP tests,
-1,572 live-demo assertions (`scripts/live-demo.py`, exit 0), clippy `-D warnings`, fmt clean.
+Verified evidence at this commit: 1,076 workspace tests in 119 suites, 63/63 studio HTTP tests,
+1,574 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
+analytic STEP writer (6 faces, 1000.000000 mm³), clippy `-D warnings`, fmt clean.
 
 ---
 
@@ -70,23 +71,27 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 - Shipped this cycle: command defaults resolved from the registry, MCP tool resolution, colour
   grade LUT, composition-only media payload.
 
-### M1 — Analytic B-Rep exchange (STEP AP242)
+### M1 — Analytic B-Rep exchange (STEP AP242) — *partially shipped*
 
 **Outcome:** a commercial reader opens AtlasCAD's STEP with real surfaces, not a triangle soup.
 
-- Scope: `cad-io` STEP writer for planes, cylinders, cones, spheres, tori and B-spline surfaces;
-  `ADVANCED_FACE` with pcurves; units and tolerances; deterministic entity ids.
-- Interface: `export.step.cad` gains `representation: "ap242" | "tessellated"` (default ap242),
-  refusing when the kernel cannot describe a face analytically.
-- Acceptance:
-  - A fixture box, cylinder and filleted plate export; the file contains `B_SPLINE_SURFACE`,
-    `CYLINDRICAL_SURFACE` and `ADVANCED_FACE` entities, and no `TRIANGULATED_FACE_SET` when
-    `representation=ap242`.
-  - Round-trip through an independent reader (OCCT-based checker in CI, not our own parser)
-    reports the same volume within 1e-6 relative and the same face count.
-  - A test fails if the writer silently falls back to tessellation.
-- Competitor bar: every commercial CAD writes analytic AP242. This is the single largest
-  credibility gap.
+- **Shipped this cycle:** the kernel writes its live B-rep through truck's STEP serialiser with an
+  AP242 header and the real product name. Planar bodies (boxes, plates, extruded polylines) export
+  as one `ADVANCED_FACE` over a real `PLANE` per face and a `LINE` per straight edge, inside a
+  `MANIFOLD_SOLID_BREP`. Open CASCADE reads a 10 mm cube as **6 faces, one valid solid,
+  1000.000000 mm³** (`scripts/check-step-occt.py`, CI job `analytic-step`).
+- Interface: `export.step.cad` and `/api/export/step` take `representation: "ap242" |
+  "tessellated"` (default ap242). A body the writer cannot describe analytically is **refused**
+  with the offending face or edge named; it is never silently faceted.
+- **Remaining, gated on exact edge geometry:** revolved bodies are refused because truck samples
+  their circular edges as B-splines within 1e-4 mm, and OCCT then reports the shell as invalid
+  (measured: 150.781412 mm³ against the analytic 150.796447, `valid=false`). Boolean results carry
+  `IntersectionCurve` edges and are refused for the same reason. The next step is exact `CIRCLE`
+  edges (or a `CIRCLE` mapper in the writer), not a looser test. B-spline/NURBS faces and a
+  filleted-plate fixture follow once M2 exists.
+- Acceptance still to meet: cylinder and filleted plate round-trip within 1e-6 relative volume.
+- Competitor bar: every commercial CAD writes analytic AP242 for arbitrary B-reps. Prismatic parts
+  now match that bar and are verified by a foreign kernel; revolved parts do not yet.
 
 ### M2 — 3D feature depth
 
@@ -184,7 +189,7 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 
 | Order | Module | Depends on | Gate to start |
 |---:|---|---|---|
-| 1 | M1 analytic STEP | — | kernel exposes analytic faces for box/cylinder |
+| 1 | M1 analytic STEP | — | **box shipped**; cylinder waits on exact circular edges |
 | 2 | M2 3D features | M1 (validation via exchange) | fillet on box passes volume test |
 | 3 | M3 assemblies | M2 (component solids) | mate solver converges on two-block fixture |
 | 4 | M4 documentation | M3 (assembly views) | GD&T data model lands |

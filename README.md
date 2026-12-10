@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.94%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Proprietary%20%2F%20Commercial-blue.svg)](LICENSE)
 [![Safety](https://img.shields.io/badge/Unsafe%20Code-FORBIDDEN-brightgreen.svg)](#security-and-safety)
-[![Tests Passing](https://img.shields.io/badge/Tests-1072%20Passed%20(100%25)-success.svg)](#testing-and-verification)
+[![Tests Passing](https://img.shields.io/badge/Tests-1076%20Passed%20(100%25)-success.svg)](#testing-and-verification)
 [![Assertions](https://img.shields.io/badge/Assertions-1%2C206%20Verified-success.svg)](#testing-and-verification)
 
 AtlasCAD is a modern, high-performance, local-first engineering workspace built in memory-safe Rust with WebGL 2.0 visualization. It unites parametric 3D B-Rep CAD, precision 2D drafting, multiphysics engineering simulation (FEA, thermal, modal, chemical reacting flows), 3-axis CNC CAM, an interactive 6-DOF aerodynamic flight physics simulator, a content-addressed multi-tier asset store, and real-time multi-user collaboration.
@@ -25,7 +25,7 @@ Designed as an enterprise-grade alternative to legacy CAD suites (AutoCAD, Autod
 | **Design Review Markups** | External PDFs, spreadsheets, and emails disconnected from CAD coordinates | **3D Spatial Review Pins**: Threaded comments anchored directly to 3D surface coordinates $[X,Y,Z]$ |
 | **Multiphysics CAE & CAM** | Sold as expensive separate add-on packages (\$3k–\$10k/seat) | **Built-in Multiphysics**: Linear static FEA, modal vibration, thermal conduction, multi-species CFD & 3-axis G-code CAM |
 | **Aerospace Simulation** | Requires separate expensive CFD tools (ANSYS Fluent / Star-CCM+) | **Built-in 6-DOF Flight Simulator**: US Standard Atmosphere 1976, supersonic wave drag, afterburner shock diamonds & 60 FPS video export |
-| **Interchange Standards** | Proprietary DWG/RVT/SLDPRT; lossy imports | **ISO 10303 STEP AP214, DXF R12, ASTM 3MF, glTF 2.0, DaVinci Resolve OpenUSD, Unity 3D** |
+| **Interchange Standards** | Proprietary DWG/RVT/SLDPRT; lossy imports | **ISO 10303 STEP AP242 analytic (planar bodies) and AP214 faceted, DXF R12, ASTM 3MF, glTF 2.0, DaVinci Resolve OpenUSD, Unity 3D** |
 | **Identity & Access Control** | Opaque node-locked licenses or expensive FlexLM license servers | **Enterprise RBAC & Multi-Tenant SSO**: 1-click test roles, team workspace switching, personal access tokens (PAT), and native \$2k/yr enterprise license enforcement |
 | **Memory Safety** | Legacy C/C++ codebase prone to memory leaks and memory-corruption vulnerabilities | **`#![forbid(unsafe_code)]` in 100% of platform Rust code** |
 
@@ -50,13 +50,13 @@ flowchart TD
     end
     
     Router --> CoreEngine
-    CoreEngine --> Exporters["Exporters: STEP AP214 · STL · DXF · 3MF · glTF · DaVinci · Unity · MP4"]
+    CoreEngine --> Exporters["Exporters: STEP AP242/AP214 · STL · DXF · 3MF · glTF · DaVinci · Unity · MP4"]
 ```
 
 ### Pillar 1: Parametric 3D Solid Modeling & 2D Drafting
 - **Parametric History Tree**: Features (extrude as new body, join, cut, revolve about arbitrary axes) record design intent with per-feature caching and crash-recovery snapshots.
 - **Precision 2D Drafting**: Full CAD drafting engine with layers (on/off/locked), points, lines, circles, polylines, arcs, dimensions, annotations, title blocks, and vector PDF plotting (A4 through A0, Letter).
-- **Interoperability**: Bidirectional DXF R12 exchange, ISO 10303-21 STEP AP214 solid part generation, binary STL with analytic normals, ASTM/ISO 52915 3MF additive manufacturing packages, and DaVinci Resolve / OpenUSD integration.
+- **Interoperability**: Bidirectional DXF R12 exchange, ISO 10303-21 STEP AP242 analytic B-Rep export (real planes and straight edges for planar bodies, read back by Open CASCADE in CI) with a faceted AP214 option, binary STL with analytic normals, ASTM/ISO 52915 3MF additive manufacturing packages, and DaVinci Resolve / OpenUSD integration.
 
 ### Pillar 2: Multidisciplinary Simulation (CAE) & CNC CAM
 - **Linear Static Structural FEA**: Hex8 voxel and tetrahedral meshes with Jacobi-preconditioned conjugate gradient (PCG) solver, von Mises stress contours, displacement vectors, and Cantilever validation.
@@ -137,7 +137,7 @@ AtlasCAD is organized as an atomic Cargo workspace consisting of 40 modular Rust
 | `crates/cad-cam` | 3-axis CNC CAM workspace, tool library, heightmap roughing, toolpath validation, and G-code postprocessors. |
 | `crates/cad-engineering-model` | Unified engineering model: material library, derived artifacts, acyclic dependency validation, and review gates. |
 | `crates/cad-cli` | Headless CLI for geometric processing, format translation, and batch CAE/CAM container jobs. |
-| `crates/cad-io` | Validated binary STL and STEP AP214 interchange engine. |
+| `crates/cad-io` | Validated binary STL and STEP interchange engine (AP214 faceted reader/writer; AP242 analytic writer lives in `cad-kernel-truck` because it needs the live B-rep). |
 | `crates/atlas-asset-manager` | Multi-tier content-addressable asset registry, permissions, parametric schemas, and component forking. |
 | `crates/atlas-engine-manager` | 21 real engine adapters (CalculiX, ngspice, Gmsh, pandapower, Cantera, OpenSees, RDKit, MuJoCo, EPANET, IfcOpenShell, OCCT, MODFLOW, OpenDSS, SWMM, JSBSim, OpenFOAM, SU2, EnergyPlus, OpenVSP, KiCad, DWSIM) |
 | `crates/atlas-dependency-graph` | Engineering provenance graph with transitive staleness detection. |
@@ -229,7 +229,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 | `GET` | `/api/state` | Returns complete project state, feature tree, 3D mesh, and volume properties. |
 | `POST` | `/api/parameter` | Updates a parametric dimension; rebuilds feature tree and dependent geometry. |
 | `GET` | `/api/export/stl` | Generates and downloads binary STL solid mesh with analytic normals. |
-| `GET` | `/api/export/step` | Generates and downloads ISO 10303-21 STEP AP214 exchange part. |
+| `GET` | `/api/export/step` | Generates and downloads ISO 10303-21 STEP: AP242 analytic B-Rep by default, AP214 faceted with `?representation=tessellated`. |
 | `GET` | `/api/export/3mf` | Generates ASTM/ISO 52915 3MF additive manufacturing model. |
 | `GET` | `/api/export/dxf` | Exports 2D engineering drafting plan in standard DXF R12 format. |
 | `GET` | `/api/export/pdf` | Plots titled 2D engineering drawing sheet to vector PDF (A4–A0, Letter). |
@@ -258,7 +258,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 AtlasCAD enforces the highest standards of software verification and safety:
 
 - **`#![forbid(unsafe_code)]`**: Unsafe code is forbidden across all platform crates.
-- **Comprehensive Test Suite**: 1,072 workspace tests passing (119 suites), including 63 out of 63 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,572-assertion live demo.
+- **Comprehensive Test Suite**: 1,076 workspace tests passing (119 suites), including 63 out of 63 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,574-assertion live demo and an Open CASCADE round-trip of the analytic STEP writer in CI.
 - **Exhaustive Verification Script**: `python3 scripts/full-check.py` validates **1,206 assertions** across sketch profiles, Boolean operations, drafting, FEA simulation, CAM toolpaths, audit chains, asset store permissions, and collaboration locks.
 - **Zero Clippy Warnings**: Maintained under `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 

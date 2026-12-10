@@ -13,6 +13,7 @@ truck-modeling.workspace = true
 truck-topology.workspace = true
 truck-shapeops.workspace = true
 truck-meshalgo.workspace = true
+truck-stepio.workspace = true
 
 [lints]
 workspace = true

@@ -100,6 +100,7 @@ truck-modeling = "0.6"
 truck-topology = "0.6"
 truck-shapeops = { version = "0.4", default-features = false }
 truck-meshalgo = { version = "0.4", default-features = false, features = ["tessellation"] }
+truck-stepio = { version = "0.3", default-features = false }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -115,6 +116,7 @@ truck-shapeops = { path = "apps/solidcraft/vendor/truck-shapeops" }
 # The patched shapeops uses the patched geometry's `TrySubs`; the two must be patched together.
 truck-geometry = { path = "apps/solidcraft/vendor/truck-geometry" }
 truck-meshalgo = { path = "apps/solidcraft/vendor/truck-meshalgo" }
+truck-stepio = { path = "apps/solidcraft/vendor/truck-stepio" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

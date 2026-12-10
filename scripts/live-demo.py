@@ -168,7 +168,11 @@ def run_live_demo() -> None:
 
         step_resp = http_request(port, "GET", "/api/export/step")
         step_bytes = step_resp.get("_raw", b"")
-        check(b"ISO-10303-21;" in step_bytes and b"CONFIG_CONTROL_DESIGN" in step_bytes, "Valid ISO 10303-21 STEP AP214 CAD part generated")
+        # The default export is the kernel's analytic B-rep: AP242 header, real ADVANCED_FACE/PLANE
+        # entities, and no triangle soup. A faceted file here would mean the analytic writer was
+        # bypassed, which is exactly the regression this assertion exists to catch.
+        check(b"ISO-10303-21;" in step_bytes and b"AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF" in step_bytes, "Valid ISO 10303-21 STEP AP242 part generated")
+        check(b"ADVANCED_FACE(" in step_bytes and b"TRIANGULATED_FACE_SET" not in step_bytes, "STEP carries analytic faces, not a tessellation")
         print(f"  ✓ Export STEP generated ({len(step_bytes)} bytes)")
 
         threemf_resp = http_request(port, "GET", "/api/export/3mf")
@@ -1385,13 +1389,22 @@ def run_live_demo() -> None:
         content = mcp_call.get("result", {}).get("content", [{}])[0].get("text", "")
         check("Extruded" in content, "MCP response text confirms the executed command's output")
 
-        mcp_step = http_request(port, "POST", "/api/mcp", body={
+        # The demo project is the multi-body hypersonic shape, so the analytic writer refuses it:
+        # one body would be silently dropped. The faceted representation is the explicit way out.
+        mcp_step_refused = http_request(port, "POST", "/api/mcp", body={
             "jsonrpc": "2.0",
             "id": 4,
             "method": "tools/call",
             "params": {"name": "atlas_export_step", "arguments": {}}
         })
-        check(mcp_step.get("result", {}).get("isError") == False, "MCP atlas_export_step executed without error")
+        check(mcp_step_refused.get("result", {}).get("isError") == True, "MCP atlas_export_step refuses analytic export of a multi-body model instead of dropping bodies")
+        mcp_step = http_request(port, "POST", "/api/mcp", body={
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "tools/call",
+            "params": {"name": "atlas_export_step", "arguments": {"representation": "tessellated"}}
+        })
+        check(mcp_step.get("result", {}).get("isError") == False, "MCP atlas_export_step executed the requested faceted export")
 
         mcp_3mf = http_request(port, "POST", "/api/mcp", body={
             "jsonrpc": "2.0",

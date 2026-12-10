@@ -25,7 +25,7 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 |---|---|---|
 | Parametric solid history | **Verified** | Sketch-based extrude/cut/revolve, per-feature rebuild cache, rollback of a failed edit, undo/redo; workspace tests and `scripts/simulate.sh` assert analytic volumes |
 | STEP import | **Verified** | 10,092-triangle STEP imports in 638 ms (`scripts/benchmark-large-model.py`) |
-| Export: STEP, STL, 3MF, DXF, PDF | **Verified** | `scripts/live-demo.py` DEMO 2/4 generates and checks each file; release-gate validation re-reads them |
+| Export: STEP AP242 analytic (planar bodies), STEP AP214 faceted, STL, 3MF, DXF, PDF | **Verified** | `/api/export/step` writes the kernel's B-rep: 6 `ADVANCED_FACE`/`PLANE` entities for a box, which Open CASCADE reads as 6 faces, one valid solid and 1000.000000 mm³ (`scripts/check-step-occt.py`, CI job `analytic-step`). Revolved/boolean/B-spline bodies refuse analytic export with the face named and fall back only when `representation=tessellated` is requested. `scripts/live-demo.py` DEMO 2/4 generates and checks each other file; release-gate validation re-reads them |
 | 2D drafting editor | **Verified** | Entity, layer, constraint, dimension and paper-space routes; DXF/PDF output checked in the live demo |
 | Sheet metal, fasteners, gears, springs | **Verified** | Analytical generators behind `/api/cad/*`; covered by workspace tests |
 | Assemblies, mates, large-part hierarchy | **Absent** | One document, one body; `PR-014`/audit scope notes |

@@ -565,10 +565,21 @@ pub fn register_builtin_commands(registry: &mut CommandRegistry) -> Result<(), C
         CommandSchema::new(
             "export.step.cad",
             "Export ISO 10303-21 STEP CAD Model",
-            "Generates standardized ISO 10303-21 Part 21 (AP203/AP214) exchange file for solid B-Rep geometry.",
+            "Writes the kernel's analytic B-rep as an AP242 Part 21 file (planes and straight edges exact), or a faceted AP214 file when representation=tessellated. Refuses rather than silently faceting a body it cannot describe analytically.",
             CommandCategory::Reporting,
         )
-        .with_permission(CommandPermission::FileExport),
+        .with_permission(CommandPermission::FileExport)
+        .with_argument(CommandArgument {
+            name: "representation".into(),
+            arg_type: ArgumentType::String,
+            description: "ap242 (analytic B-rep) or tessellated (triangle mesh as AP214)".into(),
+            required: false,
+            default_value: Some(serde_json::json!("ap242")),
+            validation_rules: vec![ValidationRule::AllowedValues(vec![
+                "ap242".into(),
+                "tessellated".into(),
+            ])],
+        }),
     )?;
 
     registry.register(

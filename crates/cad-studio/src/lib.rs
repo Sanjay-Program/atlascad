@@ -3138,7 +3138,14 @@ impl StudioState {
         })
     }
 
-    fn step(&mut self) -> Result<(Vec<u8>, String), StudioError> {
+    /// Export the current body as STEP.
+    ///
+    /// `ap242` (the default) writes the kernel's analytic B-rep: real planes, surfaces of revolution
+    /// and B-spline surfaces. `tessellated` writes the triangle mesh as a faceted AP214 B-rep.
+    ///
+    /// Analytic export is refused, not downgraded, when the kernel cannot describe a face: a file
+    /// that silently becomes a triangle soup is the defect this parameter exists to remove.
+    fn step(&mut self, representation: &str) -> Result<(Vec<u8>, String), StudioError> {
         if self.project.features().is_empty() && self.project.imports().is_empty() {
             return Err(StudioError::BadRequest(
                 "this project has no solid to export".into(),
@@ -3157,9 +3164,41 @@ impl StudioState {
             .mesh
             .ok_or_else(|| StudioError::BadRequest("this project has no solid to export".into()))?;
 
-        // One STEP writer, shared with the CLI and the agent platform, so the file the browser
-        // downloads is the same file every other surface produces.
-        let bytes = cad_io::step_bytes(&mesh, &self.project.name)?;
+        let bytes = match representation {
+            "ap242" => {
+                // The writer serialises one kernel body. A multi-body project would otherwise lose
+                // every body but one while claiming a complete export, so it is refused.
+                if build.bodies.len() > 1 {
+                    return Err(StudioError::Unavailable(format!(
+                        "this project has {} bodies and analytic STEP writes one; request \
+                         representation=tessellated for a faceted file of all bodies",
+                        build.bodies.len()
+                    )));
+                }
+                let solid = build.solid.ok_or_else(|| {
+                    StudioError::Unavailable(
+                        "analytic STEP export needs a kernel body, and this project has none"
+                            .into(),
+                    )
+                })?;
+                let text = self
+                    .kernel
+                    .export_step(solid, &self.project.name)
+                    .map_err(|error| {
+                        StudioError::Unavailable(format!(
+                            "this body cannot be written as analytic STEP ({error}); request \
+                         representation=tessellated for a faceted file"
+                        ))
+                    })?;
+                text.into_bytes()
+            }
+            "tessellated" => cad_io::step_bytes(&mesh, &self.project.name)?,
+            other => {
+                return Err(StudioError::BadRequest(format!(
+                    "representation must be \"ap242\" or \"tessellated\", got {other:?}"
+                )));
+            }
+        };
         let filename = format!("{}.stp", export_stem(&self.project.name));
         Ok((bytes, filename))
     }
@@ -10488,10 +10527,20 @@ namespace AtlasCAD.Unity
             // The two exchange-format commands build and serialize the model, the same way the
             // download endpoints do: the bytes are real, and the digest covers them.
             "export.step.cad" => {
-                let (bytes, filename) = self.step()?;
+                let representation = req
+                    .arguments
+                    .get("representation")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("ap242");
+                let (bytes, filename) = self.step(representation)?;
                 serde_json::json!({
                     "status": "Exported",
-                    "format": "STEP AP203",
+                    "format": match representation {
+                        "tessellated" => "STEP AP214 faceted",
+                        _ => "STEP AP242 analytic",
+                    },
+                    "representation": representation,
+                    "analytic_faces": count_analytic_faces(&bytes),
                     "filename": filename,
                     "bytes": bytes.len(),
                     "digest": format!("fnv1a64-{:016x}", fnv1a64(&bytes)),
@@ -16252,14 +16301,18 @@ fn route(state: &Arc<Mutex<StudioState>>, request: &http::Request, port: u16) ->
                 ),
             Err(error) => error_response(&error),
         },
-        ("GET", "/api/export/step") => match with_state(state, |state| state.step()) {
-            Ok((bytes, filename)) => http::Response::new(200, "OK", "application/step", bytes)
-                .with_header(
-                    "Content-Disposition",
-                    format!("attachment; filename=\"{filename}\""),
-                ),
-            Err(error) => error_response(&error),
-        },
+        ("GET", "/api/export/step") => {
+            let query = request.path.clone();
+            let representation = query_param(&query, "representation").unwrap_or("ap242");
+            match with_state(state, |state| state.step(representation)) {
+                Ok((bytes, filename)) => http::Response::new(200, "OK", "application/step", bytes)
+                    .with_header(
+                        "Content-Disposition",
+                        format!("attachment; filename=\"{filename}\""),
+                    ),
+                Err(error) => error_response(&error),
+            }
+        }
         ("GET", "/api/export/3mf") => match with_state(state, |state| state.threemf()) {
             Ok((bytes, filename)) => http::Response::new(200, "OK", "model/3mf", bytes)
                 .with_header(
@@ -21254,6 +21307,16 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
+}
+
+/// How many `ADVANCED_FACE` entities a STEP text contains.
+///
+/// Reported with an analytic export so a caller can see that the file carries the kernel's real
+/// faces (six for a box) instead of one face per triangle (twelve).
+fn count_analytic_faces(bytes: &[u8]) -> usize {
+    String::from_utf8_lossy(bytes)
+        .matches("ADVANCED_FACE(")
+        .count()
 }
 
 /// Compare without leaking the position of the first mismatch through an early return.

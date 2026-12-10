@@ -196,6 +196,20 @@ pub trait Kernel {
         })
     }
 
+    /// Analytic boundary-representation STEP text for `solid`, in millimetres.
+    ///
+    /// The file must describe the surfaces the kernel holds (planes, cylinders, cones, spheres,
+    /// tori, B-spline surfaces), not a triangulation. An adapter that would have to approximate a
+    /// face must return an error instead of writing a faceted file, so a caller can refuse the
+    /// export rather than hand a reader geometry that claims to be analytic and is not.
+    ///
+    /// The default implementation reports the capability as unsupported.
+    fn export_step(&self, _solid: SolidId, _name: &str) -> Result<String> {
+        Err(KernelError::Unsupported {
+            capability: Capability::StepExport,
+        })
+    }
+
     /// Tessellate a solid with chord tolerance `chord_tol_mm`.
     ///
     /// The mesh must satisfy [`Mesh::validate`]. An adapter that cannot produce a valid mesh

@@ -118,7 +118,7 @@ faces, and the error discipline is real. Neither is the problem.
 | Requirement at the $10k–50k/yr bar | Today | Evidence |
 |---|---|---|
 | Reliable B-rep booleans on real parts | **Partial**: raw coplanar cuts still fail, and booleans beyond ±1e5 mm are refused with a re-centre message; chains, tangent contact and contained unions are handled with measured bounds | §2.1, `docs/kernel-comparison.md` §4 |
-| STEP AP203/214/242 import **and** export | **Absent** | no implementation in `crates/` |
+| STEP AP203/214/242 import **and** export | **Partial**: AP242 analytic export for planar bodies (Open CASCADE reads a 10 mm cube as 6 faces, 1000.000000 mm³, valid), AP214 faceted import/export; revolved/B-spline bodies and boolean results refuse analytic export | `crates/cad-kernel-truck` STEP tests, `scripts/check-step-occt.py`, CI job `analytic-step` |
 | IGES / STEP-adjacent neutral interchange | **Absent** | same |
 | DXF **read and write** of a 2D drawing | **Present for a plan drawing** (2026-10-30): layers, point/line/circle/arc/polyline, R12 out and in, unsupported types reported | `crates/cad-drafting`, `t-platform-drafting-20261030`. Not a drafting editor and not a supplier-file corpus |
 | Constraint-driven sketches with dimensions | **Absent**: rectangle, circle, regular polygon, drawn polyline; parameters are document-level | `docs/feature-matrix.md` §3c |

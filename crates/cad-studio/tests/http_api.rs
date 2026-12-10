@@ -6484,9 +6484,23 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
     );
     let step_str = std::str::from_utf8(&step_resp.body).unwrap_or("");
     assert!(step_str.contains("ISO-10303-21;"));
-    assert!(step_str.contains("CONFIG_CONTROL_DESIGN"));
+    // The default export is the kernel's analytic B-rep: real planes and faces, no triangle soup.
+    assert!(step_str.contains("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"));
     assert!(step_str.contains("MANIFOLD_SOLID_BREP"));
-    assert!(step_str.contains("CARTESIAN_POINT"));
+    assert!(step_str.contains("ADVANCED_FACE("));
+    assert!(step_str.contains("PLANE("));
+    assert!(!step_str.contains("TRIANGULATED_FACE_SET"));
+    assert!(
+        !step_str.contains("POLY_LOOP"),
+        "analytic edges, not chords"
+    );
+
+    // The faceted representation is still available on request and says what it is.
+    let tessellated = get(addr, "/api/export/step?representation=tessellated")?;
+    assert_eq!(tessellated.status, 200);
+    let tessellated_str = std::str::from_utf8(&tessellated.body).unwrap_or("");
+    assert!(tessellated_str.contains("CONFIG_CONTROL_DESIGN"));
+    assert!(tessellated_str.contains("POLY_LOOP"));
 
     // 50. ASTM/ISO 52915 3D Manufacturing Format (3MF) Additive Exporter API
     let threemf_resp = get(addr, "/api/export/3mf")?;
@@ -6509,6 +6523,14 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
     assert_eq!(cmd_step.status, 200);
     let cmd_step_json = json(&cmd_step)?;
     assert_eq!(cmd_step_json["output"]["status"], "Exported");
+    assert_eq!(cmd_step_json["output"]["representation"], "ap242");
+    assert!(
+        cmd_step_json["output"]["analytic_faces"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 6,
+        "a box must report its real faces, not one per triangle"
+    );
     assert_eq!(
         cmd_step_json["output"]["bytes"].as_u64().ok_or("bytes")? as usize,
         step_resp.body.len(),

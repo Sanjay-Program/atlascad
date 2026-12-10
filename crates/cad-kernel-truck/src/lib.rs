@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub mod corpus;
+mod step;
 
 use cad_contract::capability::{Capability, CapabilitySet, KernelInfo};
 use cad_contract::error::{KernelError, Result};
@@ -794,6 +795,17 @@ impl TruckKernel {
         Ok(self.insert(result))
     }
 
+    /// Analytic B-rep STEP (AP242 schema) text for `solid`.
+    ///
+    /// The file describes the surfaces the kernel actually holds — planes, cylinders, cones,
+    /// spheres, tori and B-spline surfaces — not a triangulation. It fails, rather than silently
+    /// writing a faceted file, when a face cannot be expressed analytically.
+    pub fn step_text(&self, solid: SolidId, name: &str) -> Result<String> {
+        self.require(Capability::StepExport)?;
+        let solid = self.lookup(solid)?;
+        guarded("step export", || step::step_text(solid, name))
+    }
+
     /// [`Kernel::tessellate`] with a caller-supplied [`Budget`].
     ///
     /// This is where cancellation earns its keep: tessellation walks every face, and the weld and
@@ -914,6 +926,7 @@ impl Kernel for TruckKernel {
                 Capability::Transform,
                 Capability::Tessellate,
                 Capability::MassProperties,
+                Capability::StepExport,
             ]),
         )
     }
@@ -949,6 +962,10 @@ impl Kernel for TruckKernel {
 
     fn tessellate(&self, solid: SolidId, chord_tol_mm: f64) -> Result<Mesh> {
         self.tessellate_with_budget(solid, chord_tol_mm, &Budget::unlimited())
+    }
+
+    fn export_step(&self, solid: SolidId, name: &str) -> Result<String> {
+        self.step_text(solid, name)
     }
 
     fn release(&mut self, solid: SolidId) {
@@ -1378,7 +1395,7 @@ mod tests {
         // Not implemented, so not advertised.
         assert!(!info.supports(Capability::Fillet));
         assert!(!info.supports(Capability::Sweep));
-        assert!(!info.supports(Capability::StepExport));
+        assert!(info.supports(Capability::StepExport));
         assert!(!info.supports(Capability::Wasm));
         Ok(())
     }
@@ -2167,5 +2184,89 @@ mod tests {
         let expected_mass_kg = 500.0 * 7850.0 * 1e-9;
         close(physical.mass_kg, expected_mass_kg, 1e-7, "physical mass kg")?;
         Ok(())
+    }
+
+    /// A box must leave the kernel as six analytic planes, not as twelve triangles.
+    #[test]
+    fn step_export_of_a_box_is_analytic() -> TestResult {
+        let mut kernel = TruckKernel::new();
+        let id = kernel.extrude(&square(10.0), 10.0)?;
+        let text = kernel.export_step(id, "Box")?;
+
+        assert!(
+            text.contains("FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"),
+            "the file must declare the AP242 schema:\n{text}"
+        );
+        assert!(text.contains("MANIFOLD_SOLID_BREP"));
+        assert!(text.contains("PRODUCT('Box'"));
+        assert!(!text.contains("TRIANGULATED_FACE_SET"));
+        // A box has six planar faces. A faceted writer produces twelve triangle faces; the test
+        // fails on that regression instead of accepting any file that parses.
+        assert_eq!(text.matches("PLANE(").count(), 6, "box planes:\n{text}");
+        assert_eq!(text.matches("ADVANCED_FACE(").count(), 6, "box faces");
+        assert!(!text.contains("B_SPLINE_SURFACE"), "a box is planar");
+        Ok(())
+    }
+
+    /// A revolved body is refused until its circular edges are exact.
+    ///
+    /// truck writes the surface exactly but samples the circular edges as B-splines; Open CASCADE
+    /// calls that shell invalid (measured: 150.781412 mm³ against the analytic 150.796447 and
+    /// `valid=false`). A file a commercial reader rejects must not be reported as an analytic
+    /// export, so the kernel names the face and refuses.
+    #[test]
+    fn step_export_refuses_a_revolved_body() -> TestResult {
+        let mut kernel = TruckKernel::new();
+        let profile = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]];
+        let id = kernel.revolve(&profile, [0.0, 0.0], [0.0, 1.0], std::f64::consts::TAU)?;
+        match kernel.export_step(id, "Cylinder") {
+            Err(KernelError::Failed(message)) => {
+                assert!(
+                    message.contains("surface of revolution") && message.contains("tessellated"),
+                    "the refusal must name the surface and the way out: {message}"
+                );
+                Ok(())
+            }
+            other => Err(KernelError::Failed(format!(
+                "a revolved body must refuse analytic export, got {other:?}"
+            ))),
+        }
+    }
+
+    /// A boolean result carries intersection curves, so it is refused too, never faceted silently.
+    #[test]
+    fn step_export_refuses_a_boolean_result() -> TestResult {
+        let mut kernel = TruckKernel::new();
+        let a = kernel.extrude(&square(10.0), 10.0)?;
+        let b = kernel.extrude(&square_at(4.0, 3.0, 3.0), 14.0)?;
+        let tool = kernel.translate(b, [0.0, 0.0, -2.0])?;
+        let cut = kernel.boolean(BooleanOp::Difference, a, tool)?;
+        match kernel.export_step(cut, "Plate") {
+            Err(KernelError::Failed(message)) => {
+                assert!(
+                    message.contains("intersection-curve edge"),
+                    "the refusal must name the edge kind: {message}"
+                );
+                Ok(())
+            }
+            other => Err(KernelError::Failed(format!(
+                "a boolean result must refuse analytic export, got {other:?}"
+            ))),
+        }
+    }
+
+    /// Exporting a released handle is an error, not an empty file.
+    #[test]
+    fn step_export_refuses_an_unknown_solid() -> TestResult {
+        let kernel = TruckKernel::new();
+        match kernel.export_step(SolidId::from_raw(42), "Ghost") {
+            Err(KernelError::UnknownSolid(id)) => {
+                assert_eq!(id, SolidId::from_raw(42));
+                Ok(())
+            }
+            other => Err(KernelError::Failed(format!(
+                "expected UnknownSolid, got {other:?}"
+            ))),
+        }
     }
 }

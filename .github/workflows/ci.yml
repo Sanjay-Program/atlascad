@@ -43,6 +43,27 @@ jobs:
           path: engineering/sbom/atlascad.cdx.json
           if-no-files-found: error
 
+  analytic-step:
+    name: analytic STEP read by OCCT
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: Swatinem/rust-cache@v2
+
+      # The independent reader. This is deliberately not AtlasCAD's parser: the point is that a
+      # foreign B-rep kernel agrees with the face count and volume our writer claims.
+      - name: install Open CASCADE bindings
+        run: |
+          python3 -m venv target/occt-venv
+          target/occt-venv/bin/pip install --disable-pip-version-check cadquery-ocp
+
+      - name: export the fixture and read it back with OCCT
+        run: |
+          cargo run -q -p cad-kernel-truck --example step_fixtures -- target/step-fixtures
+          target/occt-venv/bin/python scripts/check-step-occt.py \
+            target/step-fixtures/box.stp --expect-faces 6 --expect-volume 1000
+
   cam-image:
     name: cam batch image
     runs-on: ubuntu-latest
