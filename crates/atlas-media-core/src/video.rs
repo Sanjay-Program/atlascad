@@ -299,11 +299,6 @@ mod tests {
     /// arguments we passed to ffmpeg.
     #[test]
     fn encodes_frames_that_ffprobe_can_read() -> Result<(), MediaError> {
-        if !ffmpeg_available() || !ffprobe_available() {
-            return Err(MediaError::Unavailable(
-                "ffmpeg/ffprobe are required for this test".into(),
-            ));
-        }
         let (width, height) = (32u32, 16u32);
         let frames: Vec<Vec<u8>> = (0..3)
             .map(|i| {
@@ -319,6 +314,22 @@ mod tests {
             })
             .collect();
         let out = std::env::temp_dir().join(format!("atlascad-test-{}.mp4", std::process::id()));
+        if !ffmpeg_available() || !ffprobe_available() {
+            // Without the tools the contract is a refusal that says so, not a fake file and not a
+            // silently skipped test.
+            match encode_h264(&frames, width, height, 24, &out) {
+                Err(MediaError::Unavailable(message)) => {
+                    assert!(message.contains("ffmpeg"), "{message}");
+                    assert!(!out.exists(), "a refusal must not leave a file behind");
+                    return Ok(());
+                }
+                other => {
+                    return Err(MediaError::Tool(format!(
+                        "expected an unavailable refusal without ffmpeg, got {other:?}"
+                    )));
+                }
+            }
+        }
         let encoded = encode_h264(&frames, width, height, 24, &out)?;
         assert_eq!(encoded.codec, "h264");
         assert_eq!((encoded.width, encoded.height), (width, height));
@@ -346,11 +357,6 @@ mod tests {
     /// A 1 kHz sine at -23 dBFS on both channels measures -23 LUFS through EBU R128.
     #[test]
     fn measures_ebu_r128_loudness() -> Result<(), MediaError> {
-        if !ffmpeg_available() {
-            return Err(MediaError::Unavailable(
-                "ffmpeg is required for this test".into(),
-            ));
-        }
         let rate = 48_000u32;
         let amplitude = 10f32.powf(-23.0 / 20.0);
         let samples: Vec<f32> = (0..rate)
@@ -359,6 +365,19 @@ mod tests {
                 amplitude * (2.0 * std::f32::consts::PI * 1000.0 * t).sin()
             })
             .collect();
+        if !ffmpeg_available() {
+            match measure_lufs(&[&samples, &samples], rate) {
+                Err(MediaError::Unavailable(message)) => {
+                    assert!(message.contains("ffmpeg"), "{message}");
+                    return Ok(());
+                }
+                other => {
+                    return Err(MediaError::Tool(format!(
+                        "expected an unavailable refusal without ffmpeg, got {other:?}"
+                    )));
+                }
+            }
+        }
         let lufs = measure_lufs(&[&samples, &samples], rate)?;
         assert!(
             (lufs + 23.0).abs() < 0.5,
