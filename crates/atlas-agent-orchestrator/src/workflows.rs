@@ -202,6 +202,7 @@ impl WorkflowRegistry {
                         "cad_design",
                         "cad.sketch.create",
                     )
+                    .with_args(serde_json::json!({"plane": "xy", "profile_kind": "rectangle"}))
                     .with_dependency("t1_spec"),
                 )?;
                 graph.add_task(
@@ -211,6 +212,10 @@ impl WorkflowRegistry {
                         "cad_design",
                         "cad.solid.extrude",
                     )
+                    .with_args(serde_json::json!({
+                        "sketch_id": "${t2_sketch.output.sketch_id}",
+                        "depth_mm": 10.0
+                    }))
                     .with_dependency("t2_sketch"),
                 )?;
                 graph.add_task(
@@ -303,10 +308,15 @@ impl WorkflowRegistry {
                 graph.add_task(
                     EngineeringTask::new(
                         "t3_reconstruct",
-                        "Reconstruct Watertight Solid",
+                        "Rebuild Design Envelope as a Watertight Solid",
                         "cad_design",
-                        "cad.solid.extrude",
+                        "cad.solid.box",
                     )
+                    .with_args(serde_json::json!({
+                        "width_mm": 40.0,
+                        "height_mm": 30.0,
+                        "depth_mm": 20.0
+                    }))
                     .with_dependency("t2_opt"),
                 )?;
                 graph.add_task(
@@ -660,10 +670,24 @@ impl WorkflowRegistry {
                 graph.add_task(
                     EngineeringTask::new(
                         "t2_waverider_cad",
-                        "Synthesize 38m Waverider B-Rep Parametric CAD Geometry",
+                        "Create 1:100 Scale Parametric Envelope Solid (Box Primitive)",
                         "cad_design",
-                        "cad.solid.extrude",
+                        "cad.solid.box",
                     )
+                    // A box primitive is the only solid this command surface builds from
+                    // dimensions, and the CAM step after it machines on a 500 mm mill, so the
+                    // envelope is the 38 m airframe at 1:100. The name says exactly that instead
+                    // of claiming a B-Rep waverider or a full-size part the commands cannot make.
+                    .with_args(serde_json::json!({
+                        "width_mm": 380.0,
+                        "height_mm": 120.0,
+                        "depth_mm": 35.0,
+                        // Placed clear of whatever the document already holds: a nested or
+                        // coincident boolean is tangent/degenerate here, and the join would
+                        // rightly refuse rather than produce a cracked solid.
+                        "origin_mm": [60.0, 0.0, 0.0],
+                        "operation": "join"
+                    }))
                     .with_dependency("t1_mission_req"),
                 )?;
                 graph.add_task(

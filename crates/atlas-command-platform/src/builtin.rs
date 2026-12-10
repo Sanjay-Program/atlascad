@@ -160,6 +160,15 @@ pub fn register_builtin_commands(registry: &mut CommandRegistry) -> Result<(), C
             validation_rules: vec![ValidationRule::Min(0.001)],
         })
         .with_argument(CommandArgument {
+            name: "origin_mm".into(),
+            arg_type: ArgumentType::Array,
+            description: "Near corner of the box [x, y, z] in millimetres (default [0, 0, 0])"
+                .into(),
+            required: false,
+            default_value: Some(serde_json::json!([0.0, 0.0, 0.0])),
+            validation_rules: vec![],
+        })
+        .with_argument(CommandArgument {
             name: "operation".into(),
             arg_type: ArgumentType::String,
             description: "Boolean operation (new_body, join, cut)".into(),

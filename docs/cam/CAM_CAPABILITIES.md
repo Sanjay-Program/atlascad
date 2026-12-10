@@ -44,7 +44,8 @@ A toolpath is refused, with the move index named, when:
 * it has fewer than two moves, a non-finite coordinate, or an invalid/unset feed;
 * a cutting move has no positive feed, or the spindle speed is not usable;
 * the clearance plane is not above the stock top;
-* a move is zero-length, or longer than 250 mm (a discontinuity, not a traverse);
+* a move is zero-length, or longer than the machine working volume's diagonal (a traverse longer
+  than the volume itself cannot stay inside the envelope);
 * a move leaves the machine envelope (after mapping the work frame into machine coordinates);
 * a cutting move goes below the stock floor (a gouge);
 * a rapid passes through the stock body below the stock top (a crash).

@@ -21,6 +21,9 @@
 use cad_contract::mesh::{Mesh, MeshError};
 use std::path::Path;
 
+mod gltf;
+pub use gltf::{GltfError, GltfMaterial, gltf_bytes};
+
 mod step;
 pub use step::{
     MAX_STEP_BYTES, MAX_STEP_ENTITIES, MAX_STEP_TRIANGLES, StepError, StepImport, read_step,

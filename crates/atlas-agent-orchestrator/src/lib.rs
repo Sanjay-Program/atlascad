@@ -356,4 +356,119 @@ mod tests {
 
         Ok(())
     }
+
+    #[test]
+    fn a_step_consumes_the_identifier_an_earlier_step_produced() -> Result<(), OrchestratorError> {
+        struct RecordingDispatcher {
+            seen: Vec<String>,
+        }
+
+        impl CommandDispatcher for RecordingDispatcher {
+            fn execute(
+                &mut self,
+                command_id: &str,
+                arguments: &serde_json::Value,
+            ) -> Result<serde_json::Value, String> {
+                self.seen.push(format!("{command_id}|{arguments}"));
+                if command_id == "cad.sketch.create" {
+                    Ok(serde_json::json!({"status": "Created", "sketch_id": 7}))
+                } else {
+                    Ok(serde_json::json!({"status": "Extruded"}))
+                }
+            }
+        }
+
+        let mut orch = EngineeringOrchestrator::new("Reference_Test");
+        let mut graph = TaskGraph::new();
+        graph.add_task(
+            EngineeringTask::new(
+                "t_sketch",
+                "Create the profile",
+                "cad_design",
+                "cad.sketch.create",
+            )
+            .with_args(serde_json::json!({"plane": "xy", "profile_kind": "rectangle"})),
+        )?;
+        graph.add_task(
+            EngineeringTask::new(
+                "t_extrude",
+                "Extrude the profile",
+                "cad_design",
+                "cad.solid.extrude",
+            )
+            .with_args(serde_json::json!({
+                "sketch_id": "${t_sketch.output.sketch_id}",
+                "depth_mm": 10.0,
+                "nested": [{"id": "${t_sketch.output.sketch_id}"}]
+            }))
+            .with_dependency("t_sketch"),
+        )?;
+        orch.load_task_graph(graph)?;
+
+        let mut dispatcher = RecordingDispatcher { seen: Vec::new() };
+        let summary = orch.execute_all_with(Some(&mut dispatcher), false)?;
+
+        assert_eq!(
+            summary.completed_tasks, 2,
+            ": {:?}",
+            summary.execution_status
+        );
+        assert_eq!(
+            dispatcher.seen[1],
+            "cad.solid.extrude|{\"depth_mm\":10.0,\"nested\":[{\"id\":7}],\"sketch_id\":7}",
+            "the extrude receives the sketch identifier the sketch step produced"
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn an_unresolvable_argument_reference_fails_the_step_without_dispatching()
+    -> Result<(), OrchestratorError> {
+        struct CountingDispatcher {
+            calls: usize,
+        }
+
+        impl CommandDispatcher for CountingDispatcher {
+            fn execute(
+                &mut self,
+                _command_id: &str,
+                _arguments: &serde_json::Value,
+            ) -> Result<serde_json::Value, String> {
+                self.calls += 1;
+                Ok(serde_json::json!({"status": "ok"}))
+            }
+        }
+
+        let mut orch = EngineeringOrchestrator::new("Reference_Refusal_Test");
+        let mut graph = TaskGraph::new();
+        graph.add_task(
+            EngineeringTask::new(
+                "t_extrude",
+                "Extrude a sketch that was never created",
+                "cad_design",
+                "cad.solid.extrude",
+            )
+            .with_args(serde_json::json!({"sketch_id": "${t_sketch.output.sketch_id}"})),
+        )?;
+        orch.load_task_graph(graph)?;
+
+        let mut dispatcher = CountingDispatcher { calls: 0 };
+        let summary = orch.execute_all_with(Some(&mut dispatcher), false)?;
+        assert_eq!(dispatcher.calls, 0, "nothing may run with an unresolved id");
+        assert_eq!(summary.failed_tasks, 1);
+        let task = orch
+            .active_graph
+            .get_task("t_extrude")
+            .ok_or_else(|| OrchestratorError::TaskNotFound("t_extrude missing".into()))?;
+        assert!(
+            task.error
+                .as_deref()
+                .is_some_and(|error| error.contains("names an unknown task")),
+            "the refusal names the unresolved reference, got {:?}",
+            task.error
+        );
+
+        Ok(())
+    }
 }

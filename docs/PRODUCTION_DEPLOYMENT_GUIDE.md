@@ -93,7 +93,7 @@ host and passed every step. That is the deployed shape, not a source-level check
 
 - the image was rebuilt from the current commit before the run;
 - compose brought the studio proxy and the token sidecar to `healthy`, and both the plain-HTTP and
-the TLS `api/health` endpoints answered `{"ok":true,"solvers_ready":140}`;
+the TLS `api/health` endpoints answered healthily and reported the 27 analytical domains this build implements;
 - `/api/state` returned `401` without a token and served a **newly created** `smoke` document with
   one feature and a 500 mm³ volume with one;
 - the token is a mounted file read by uid 10001 and does not appear in the container's

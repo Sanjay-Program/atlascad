@@ -6181,6 +6181,38 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
         gltf_resp.headers.get("content-type").map(|s| s.as_str()),
         Some("model/gltf+json")
     );
+    let scene: Value = serde_json::from_slice(&gltf_resp.body)?;
+    assert_eq!(scene["asset"]["version"], "2.0");
+    assert_eq!(
+        scene["asset"]["extras"]["atlascad"]["source_units"],
+        "millimeter"
+    );
+    let gltf_volume = scene["asset"]["extras"]["atlascad"]["volume_mm3"]
+        .as_f64()
+        .ok_or("gltf volume")?;
+    assert!(
+        (gltf_volume - 25.0 * 25.0 * 10.0).abs() < 1.0,
+        "the scene must carry the document's own volume, got {gltf_volume}"
+    );
+    let accessor = &scene["accessors"][0];
+    assert!(
+        accessor["count"].as_u64().ok_or("vertex count")? > 0,
+        "the scene must carry the document's own vertices"
+    );
+    let max_x = accessor["max"][0].as_f64().ok_or("max x")?;
+    let min_x = accessor["min"][0].as_f64().ok_or("min x")?;
+    assert!(
+        ((max_x - min_x) - 0.025).abs() < 1e-6,
+        "25 mm is 0.025 m in glTF, got an extent of {}",
+        max_x - min_x
+    );
+    assert_eq!(scene["meshes"][0]["primitives"][0]["mode"], 4);
+    assert!(
+        scene["buffers"][0]["uri"]
+            .as_str()
+            .ok_or("buffer uri")?
+            .starts_with("data:application/octet-stream;base64,")
+    );
 
     // 34. System Deployment Status & Health Monitoring
     let deploy_resp = get(addr, "/api/deploy/status")?;
@@ -6345,19 +6377,28 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
     );
 
     // 44. Closed-Loop Autonomous Master Workflow Run API
+    // A workflow that builds geometry changes the document, so it runs on its own fixture: the
+    // document this test's other steps inspect must still be the single box they created.
+    let (_wf_dir, _wf_path, wf_handle) = fixture("master_workflow", [40.0, 30.0, 20.0])?;
+    let wf_addr = wf_handle.addr();
     let run_all_resp = post(
-        addr,
+        wf_addr,
         "/api/agents/workflows/run_all",
         r#"{"workflow_id": "hypersonic_full_vehicle_master", "auto_approve": true}"#,
     )?;
     assert_eq!(run_all_resp.status, 200);
     let run_all_json = json(&run_all_resp)?;
-    // The workflow must not claim success when adapters are missing: the real inspection and
-    // analytical solve complete, the CAD step is refused, and everything downstream stays pending.
-    assert_eq!(run_all_json["status"], "Failed");
-    assert_eq!(run_all_json["summary"]["completed_tasks"], 2);
-    assert_eq!(run_all_json["summary"]["failed_tasks"], 1);
-    assert_eq!(run_all_json["summary"]["execution_status"], "Failed");
+    // Every step now has an executor: the CAD step builds its solid from its own arguments, the
+    // CAM step plans inside the machine it names, and the exports run against that document. A
+    // failure would leave a later step pending and the status not Completed.
+    assert_eq!(
+        run_all_json["status"], "Completed",
+        "{:?}",
+        run_all_json["tasks"]
+    );
+    assert_eq!(run_all_json["summary"]["completed_tasks"], 11);
+    assert_eq!(run_all_json["summary"]["failed_tasks"], 0);
+    assert_eq!(run_all_json["summary"]["execution_status"], "Completed");
     assert_eq!(
         run_all_json["provenance"]["input_source"],
         "fixed_case_parameters"
@@ -12488,6 +12529,96 @@ fn workflow_tasks_run_through_the_studio_command_executor() -> Result<(), Box<dy
             .iter()
             .any(|record| record["caller_identity"] == "agent_orchestrator"),
         "dispatched commands are audited like any other command: {history}"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn gltf_export_uses_the_documents_mesh_and_bound_material() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_dir, _path, handle) = fixture("gltf_material", [40.0, 30.0, 10.0])?;
+    let addr = handle.addr();
+
+    let assigned = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"create.material.assign","arguments":{"material_name":"Anodised Blue","base_color":[0.2,0.35,0.8],"metallic":0.9,"roughness":0.25}}"#,
+    )?;
+    assert_eq!(assigned.status, 200, "{:?}", assigned.body);
+    let material_id = json(&assigned)?["output"]["material_id"]
+        .as_str()
+        .ok_or("material id")?
+        .to_string();
+
+    let resp = get(addr, "/api/export/gltf")?;
+    assert_eq!(resp.status, 200);
+    let scene = json(&resp)?;
+    assert_eq!(scene["materials"][0]["name"], "Anodised Blue");
+    let pbr = &scene["materials"][0]["pbrMetallicRoughness"];
+    assert_eq!(pbr["metallicFactor"], 0.9);
+    assert_eq!(pbr["roughnessFactor"], 0.25);
+    assert_eq!(
+        pbr["baseColorFactor"],
+        serde_json::json!([0.2, 0.35, 0.8, 1.0])
+    );
+    assert_eq!(
+        scene["asset"]["extras"]["atlascad"]["material"],
+        material_id
+    );
+
+    // The Unity bridge embeds this same scene rather than a second reference model.
+    let unity = get(addr, "/api/export/unity")?;
+    assert_eq!(unity.status, 200);
+    let package = json(&unity)?;
+    let embedded: Value = serde_json::from_str(package["gltf_json"].as_str().ok_or("gltf")?)?;
+    assert_eq!(embedded["materials"][0]["name"], "Anodised Blue");
+    let embedded_volume = embedded["asset"]["extras"]["atlascad"]["volume_mm3"]
+        .as_f64()
+        .ok_or("embedded volume")?;
+    assert!(
+        (embedded_volume - 40.0 * 30.0 * 10.0).abs() < 1.0,
+        "the Unity scene must carry the document's own volume, got {embedded_volume}"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn the_master_workflow_builds_the_solid_its_cad_step_names()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, _path, handle) = fixture("master-workflow", [40.0, 30.0, 20.0])?;
+    let addr = handle.addr();
+
+    let run = post(
+        addr,
+        "/api/agents/workflows/run_all",
+        r#"{"workflow_id":"hypersonic_full_vehicle_master","auto_approve":true}"#,
+    )?;
+    assert_eq!(run.status, 200, "run: {:?}", run.body);
+    let run_json = json(&run)?;
+    let cad = &run_json["tasks"]["t2_waverider_cad"];
+    assert_eq!(
+        cad["status"], "completed",
+        "the CAD step must build the solid its arguments name: {cad}"
+    );
+    let volume = cad["result"]["output"]["geometry"]["volume_mm3"]
+        .as_f64()
+        .ok_or("cad volume")?;
+    // The step adds the requested 1:100 envelope (380 x 120 x 35 mm) to the document's existing
+    // 40 x 30 x 20 mm part, and the reported volume is the document's, as the command documents.
+    let expected = 40.0 * 30.0 * 20.0 + 380.0 * 120.0 * 35.0;
+    assert!(
+        (volume - expected).abs() < 1.0,
+        "the created box is the requested 1:100 envelope (380 x 120 x 35 mm), got {volume}"
+    );
+
+    // The solid is in the open document, not only in the task result.
+    let state = json(&get(addr, "/api/state")?)?;
+    let model_volume = state["geometry"]["volume_mm3"].as_f64().ok_or("volume")?;
+    assert!(
+        model_volume >= volume,
+        "the workflow's solid must be part of the document, got {model_volume}"
     );
 
     Ok(())

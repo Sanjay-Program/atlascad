@@ -462,6 +462,7 @@ name = "cad-io"
 version = "0.1.0"
 dependencies = [
  "cad-contract",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

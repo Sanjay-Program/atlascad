@@ -96,19 +96,17 @@ fn a_zero_length_move_is_a_discontinuity_not_a_cut() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn a_jump_longer_than_one_move_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+fn a_long_move_inside_the_working_volume_is_a_traverse_not_a_discontinuity()
+-> Result<(), Box<dyn std::error::Error>> {
+    // A 400 mm face pass is longer than any fixed 250 mm cap but well inside the 500 mm machine
+    // envelope. Validating it against the envelope, not a constant, is what lets large parts be
+    // machined at all.
     let setup = setup()?;
     let path = toolpath(vec![
         ToolpathPoint::feed([0.0, 0.0, 18.0], 600.0),
         ToolpathPoint::feed([400.0, 0.0, 18.0], 600.0),
     ])?;
-    match path.validate(&setup) {
-        Err(ToolpathError::Discontinuous { index, distance }) => {
-            assert_eq!(index, 1);
-            assert!((distance - 400.0).abs() < 1.0e-9);
-        }
-        other => return Err(format!("expected a discontinuity, got {other:?}").into()),
-    }
+    assert_eq!(path.validate(&setup), Ok(()));
     Ok(())
 }
 

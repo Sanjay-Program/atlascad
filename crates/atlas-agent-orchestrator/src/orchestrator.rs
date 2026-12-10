@@ -354,10 +354,14 @@ impl EngineeringOrchestrator {
             // Every other command belongs to the host: it changes the document, runs a kernel,
             // engine, CAM, export or certification adapter, or is an id this orchestrator does not
             // know at all. The orchestrator cannot run those itself, so it asks the host's
-            // dispatcher and reports the dispatcher's own output or its refusal. The input
-            // arguments are passed through verbatim; nothing is defaulted on the caller's behalf.
+            // dispatcher and reports the dispatcher's own output or its refusal. Input arguments
+            // are passed through after `${task.result.path}` references are resolved; nothing is
+            // defaulted on the caller's behalf.
             _ => match dispatcher {
-                Some(dispatcher) => match dispatcher.execute(&task.command_id, &task.input_args) {
+                Some(dispatcher) => match self
+                    .resolve_arguments(&task.input_args)
+                    .and_then(|arguments| dispatcher.execute(&task.command_id, &arguments))
+                {
                     Ok(output) => serde_json::json!({
                         "status": "Success",
                         "task_id": task.id,
@@ -374,6 +378,62 @@ impl EngineeringOrchestrator {
                      from a host that has one, or call the command API directly",
                 ),
             },
+        }
+    }
+
+    /// Substitute `${task_id.path.to.field}` references in a task's arguments.
+    ///
+    /// A step that consumes what an earlier step produced (an extrude needs the sketch the sketch
+    /// task created) cannot know that identifier when the template is written. The reference names
+    /// the producing task and the path into its recorded result; an unresolved reference is an
+    /// error rather than an empty argument, so the step fails with the reason instead of silently
+    /// running with a default.
+    fn resolve_arguments(
+        &self,
+        arguments: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        match arguments {
+            serde_json::Value::String(text) => {
+                let Some(reference) = text
+                    .strip_prefix("${")
+                    .and_then(|rest| rest.strip_suffix('}'))
+                else {
+                    return Ok(arguments.clone());
+                };
+                let (task_id, path) = reference
+                    .split_once('.')
+                    .ok_or_else(|| format!("argument reference `{text}` has no result path"))?;
+                let task = self
+                    .active_graph
+                    .get_task(task_id)
+                    .ok_or_else(|| format!("argument reference `{text}` names an unknown task"))?;
+                let result = task.result.as_ref().ok_or_else(|| {
+                    format!(
+                        "argument reference `{text}` names task `{task_id}`, which has no result"
+                    )
+                })?;
+                let mut value = result;
+                for segment in path.split('.') {
+                    value = value.get(segment).ok_or_else(|| {
+                        format!("argument reference `{text}` does not exist in that task's result")
+                    })?;
+                }
+                if value.is_null() {
+                    return Err(format!("argument reference `{text}` resolved to null"));
+                }
+                Ok(value.clone())
+            }
+            serde_json::Value::Array(items) => items
+                .iter()
+                .map(|item| self.resolve_arguments(item))
+                .collect::<Result<Vec<_>, _>>()
+                .map(serde_json::Value::Array),
+            serde_json::Value::Object(map) => map
+                .iter()
+                .map(|(key, item)| Ok((key.clone(), self.resolve_arguments(item)?)))
+                .collect::<Result<serde_json::Map<_, _>, String>>()
+                .map(serde_json::Value::Object),
+            other => Ok(other.clone()),
         }
     }
 

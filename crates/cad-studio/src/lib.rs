@@ -56,6 +56,40 @@ pub const DEFAULT_PORT: u16 = 7519;
 /// queued without bound.
 pub const MAX_CONNECTIONS: usize = 64;
 
+/// The analytical solver domains this build implements.
+///
+/// The health and deployment endpoints report this list's length rather than a hand-counted total,
+/// so the advertised breadth cannot drift away from the code that backs it.
+pub const ANALYTICAL_DOMAINS: &[&str] = &[
+    "linear_static_fea",
+    "timoshenko_beams",
+    "elastoplasticity_ramberg_osgood",
+    "rainflow_fatigue",
+    "composite_clt_tsai_wu",
+    "darcy_weisbach_cfd",
+    "water_hammer_allievi",
+    "cavitation_rayleigh_plesset",
+    "two_way_fsi",
+    "hypersonic_aerothermodynamics",
+    "scramjet_combustion",
+    "uhtc_thermal_stress",
+    "avionics_power_bus_270v",
+    "shock_response_spectrum",
+    "heat_exchangers_lmtd",
+    "chemical_flash_rachford_rice",
+    "molecular_dynamics_verlet",
+    "robotics_dh_ik",
+    "power_flow_newton_raphson",
+    "signal_integrity_ipc2141",
+    "biomedical_womersley",
+    "marine_hydrostatics",
+    "building_physics_iso6946",
+    "solar_hdkr",
+    "ev_battery_thevenin",
+    "geoscience_hoek_brown",
+    "nuclear_radiation_shielding",
+];
+
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const APP_CSS: &str = include_str!("../assets/app.css");
 const APP_JS: &str = include_str!("../assets/app.js");
@@ -69,6 +103,8 @@ pub enum StudioError {
     Project(ProjectError),
     Kernel(cad_contract::error::KernelError),
     Stl(cad_io::StlError),
+    /// A glTF scene could not be written from the document mesh.
+    Gltf(cad_io::GltfError),
     /// A STEP file could not be written; the geometry is valid, the exchange format refused it.
     Step(cad_io::StepError),
     Drafting(cad_drafting::PlanError),
@@ -104,6 +140,7 @@ impl std::fmt::Display for StudioError {
             StudioError::Project(error) => write!(f, "project: {error}"),
             StudioError::Kernel(error) => write!(f, "kernel: {error}"),
             StudioError::Stl(error) => write!(f, "STL: {error}"),
+            StudioError::Gltf(error) => write!(f, "glTF: {error}"),
             StudioError::Step(error) => write!(f, "STEP: {error}"),
             StudioError::Drafting(error) => write!(f, "drawing: {error}"),
             StudioError::DrawingDoc(error) => write!(f, "drawing: {error}"),
@@ -148,6 +185,12 @@ impl From<cad_contract::error::KernelError> for StudioError {
 impl From<cad_io::StlError> for StudioError {
     fn from(error: cad_io::StlError) -> Self {
         StudioError::Stl(error)
+    }
+}
+
+impl From<cad_io::GltfError> for StudioError {
+    fn from(error: cad_io::GltfError) -> Self {
+        StudioError::Gltf(error)
     }
 }
 
@@ -216,6 +259,7 @@ impl StudioError {
             StudioError::Drafting(_) | StudioError::DrawingDoc(_) | StudioError::Sheet(_) => 400,
             StudioError::Model(_)
             | StudioError::Stl(_)
+            | StudioError::Gltf(_)
             | StudioError::Step(_)
             | StudioError::Io(_)
             | StudioError::Lock
@@ -244,7 +288,7 @@ impl StudioError {
             StudioError::Project(ProjectError::Engineering(_)) => "engineering_model_failure",
             StudioError::Project(_) => "invalid_project",
             StudioError::Kernel(_) => "kernel_failure",
-            StudioError::Stl(_) | StudioError::Step(_) => "export_failure",
+            StudioError::Stl(_) | StudioError::Gltf(_) | StudioError::Step(_) => "export_failure",
             StudioError::Drafting(_) | StudioError::DrawingDoc(_) => "drawing_failure",
             StudioError::Sheet(_) => "sheet_failure",
             StudioError::Model(_) => "engineering_model_failure",
@@ -687,6 +731,8 @@ struct StudioState {
     /// result is not a design edit, so it must not move the revision, but the project file still
     /// differs from disk and has to be marked unsaved.
     artifacts_changed: bool,
+    /// Unix time this process started, so the deployment status can report a measured uptime.
+    started_at_unix: u64,
     /// Engineering dependency graph tracking provenance and downstream invalidation.
     dependency_graph: atlas_dependency_graph::graph::DependencyGraph,
     /// Tamper-evident FNV-1a audit trail used for local traceability checks, not a certification.
@@ -982,6 +1028,7 @@ impl StudioState {
             drawing_imported: false,
             drawing_revision: None,
             artifacts_changed: false,
+            started_at_unix: now_unix_secs(),
             dependency_graph: init_default_dependency_graph(),
             audit_chain,
             job_queue: atlas_job_queue::queue::JobQueueManager::new(),
@@ -3428,151 +3475,60 @@ def Xform "HypersonicAirframe" (
         }))
     }
 
-    fn export_gltf_scene(&self) -> Result<(Vec<u8>, String), StudioError> {
-        let name = export_stem(&self.project.name);
-        let gltf_json = format!(
-            r#"{{
-  "asset": {{
-    "generator": "AtlasCAD glTF 2.0 Digital Twin Exporter",
-    "version": "2.0"
-  }},
-  "scene": 0,
-  "scenes": [
-    {{
-      "name": "{name}",
-      "nodes": [0, 1, 2, 3, 4, 5]
-    }}
-  ],
-  "nodes": [
-    {{
-      "name": "Waverider_Airframe",
-      "mesh": 0,
-      "translation": [0.0, 0.0, 0.0]
-    }},
-    {{
-      "name": "Scramjet_Combustor_Duct",
-      "mesh": 1,
-      "translation": [0.0, 0.0, -0.6]
-    }},
-    {{
-      "name": "Twin_Vertical_Stabilizers",
-      "mesh": 2,
-      "translation": [-18.0, 0.0, 1.2]
-    }},
-    {{
-      "name": "Cryogenic_LH2_Tanks",
-      "mesh": 3,
-      "translation": [2.0, 0.0, 0.1]
-    }},
-    {{
-      "name": "Avionics_SiC_270V_Bay",
-      "mesh": 4,
-      "translation": [16.0, 0.0, 0.2]
-    }},
-    {{
-      "name": "Hypersonic_Shock_Cone",
-      "mesh": 5,
-      "translation": [25.0, 0.0, 0.0]
-    }}
-  ],
-  "materials": [
-    {{
-      "name": "UHTC_Thermal_Protection",
-      "pbrMetallicRoughness": {{
-        "baseColorFactor": [0.15, 0.15, 0.16, 1.0],
-        "metallicFactor": 0.15,
-        "roughnessFactor": 0.35
-      }}
-    }},
-    {{
-      "name": "TiAl_Superalloy_Skin",
-      "pbrMetallicRoughness": {{
-        "baseColorFactor": [0.65, 0.67, 0.70, 1.0],
-        "metallicFactor": 0.85,
-        "roughnessFactor": 0.25
-      }}
-    }},
-    {{
-      "name": "Scramjet_Ceramic_Composite",
-      "pbrMetallicRoughness": {{
-        "baseColorFactor": [0.85, 0.45, 0.15, 1.0],
-        "metallicFactor": 0.3,
-        "roughnessFactor": 0.4
-      }},
-      "emissiveFactor": [0.4, 0.1, 0.0]
-    }},
-    {{
-      "name": "Cryo_LH2_Thermal_Barrier",
-      "pbrMetallicRoughness": {{
-        "baseColorFactor": [0.9, 0.88, 0.82, 1.0],
-        "metallicFactor": 0.05,
-        "roughnessFactor": 0.8
-      }}
-    }},
-    {{
-      "name": "Avionics_SiC_Bay",
-      "pbrMetallicRoughness": {{
-        "baseColorFactor": [0.1, 0.3, 0.2, 1.0],
-        "metallicFactor": 0.6,
-        "roughnessFactor": 0.25
-      }}
-    }},
-    {{
-      "name": "Hypersonic_Plasma_Sheath",
-      "pbrMetallicRoughness": {{
-        "baseColorFactor": [1.0, 0.6, 0.2, 0.4],
-        "metallicFactor": 0.0,
-        "roughnessFactor": 1.0
-      }},
-      "emissiveFactor": [1.0, 0.5, 0.1],
-      "alphaMode": "BLEND"
-    }}
-  ],
-  "meshes": [
-    {{
-      "name": "AirframeMesh",
-      "primitives": [{{ "attributes": {{}}, "material": 0 }}]
-    }},
-    {{
-      "name": "ScramjetMesh",
-      "primitives": [{{ "attributes": {{}}, "material": 2 }}]
-    }},
-    {{
-      "name": "StabilizersMesh",
-      "primitives": [{{ "attributes": {{}}, "material": 1 }}]
-    }},
-    {{
-      "name": "TanksMesh",
-      "primitives": [{{ "attributes": {{}}, "material": 3 }}]
-    }},
-    {{
-      "name": "AvionicsMesh",
-      "primitives": [{{ "attributes": {{}}, "material": 4 }}]
-    }},
-    {{
-      "name": "ShockConeMesh",
-      "primitives": [{{ "attributes": {{}}, "material": 5 }}]
-    }}
-  ],
-  "extras": {{
-    "atlascad": {{
-      "design_mach": 11.2,
-      "max_airspeed_km_h": 12000.0,
-      "cruise_altitude_m": 32000.0,
-      "lift_to_drag": 5.15,
-      "scramjet_thrust_kn": 126.0,
-      "stagnation_temp_k": 2420.0,
-      "avionics_bus_v": 270.0,
-      "digital_twin_id": "DT-HYP-M11-001"
-    }}
-  }}
-}}"#
-        );
-        Ok((gltf_json.into_bytes(), format!("{name}.gltf")))
+    /// Export the open document's own mesh as a self-contained glTF 2.0 scene.
+    ///
+    /// The geometry is the evaluated document, not a reference model: the positions come from the
+    /// same kernel build the viewport shows, and the material is the one bound to the body (or the
+    /// exporter default when none is). Extents, volume and revision travel in the asset extras so a
+    /// consumer can check what it received against the model it came from.
+    fn export_gltf_scene(&mut self) -> Result<(Vec<u8>, String), StudioError> {
+        if self.project.features().is_empty() && self.project.imports().is_empty() {
+            return Err(StudioError::BadRequest(
+                "this project has no solid to export".into(),
+            ));
+        }
+        let build = self
+            .project
+            .build_with_cache(&mut self.kernel, &mut self.cache)?;
+        if let Some(failure) = build.failed {
+            return Err(StudioError::BadRequest(format!(
+                "feature {} cannot be rebuilt, so the scene would not match the model: {}",
+                failure.id, failure.message
+            )));
+        }
+        let mesh = build
+            .mesh
+            .ok_or_else(|| StudioError::BadRequest("this project has no solid to export".into()))?;
+        let material = self
+            .active_pbr_material
+            .as_ref()
+            .and_then(|id| self.pbr_materials.get(id))
+            .map(|material| cad_io::GltfMaterial {
+                name: material.name.clone(),
+                base_color: material.base_color,
+                metallic: material.metallic,
+                roughness: material.roughness,
+                emissive: material.emissive_factor,
+            });
+        let stem = export_stem(&self.project.name);
+        let extras = serde_json::json!({
+            "atlascad": {
+                "document": self.project.name,
+                "revision": self.project.revision.get(),
+                "source_units": "millimeter",
+                "volume_mm3": mesh.signed_volume().abs(),
+                "surface_area_mm2": mesh.surface_area(),
+                "triangles": mesh.triangle_count(),
+                "vertices": mesh.vertex_count(),
+                "material": self.active_pbr_material,
+            }
+        });
+        let bytes = cad_io::gltf_bytes(&mesh, &stem, material.as_ref(), extras)?;
+        Ok((bytes, format!("{stem}.gltf")))
     }
 
     fn export_unity_package(
-        &self,
+        &mut self,
         include_hud: Option<bool>,
     ) -> Result<serde_json::Value, StudioError> {
         let name = export_stem(&self.project.name);
@@ -3584,7 +3540,7 @@ def Xform "HypersonicAirframe" (
             "name": "com.atlascad.unity",
             "version": "1.0.0",
             "displayName": "AtlasCAD Digital Twin & Flight Simulation",
-            "description": "High-fidelity real-time telemetry bridge and 6-DOF waverider physics simulator connecting AtlasCAD CAD/FEA/CFD engines with Unity 3D.",
+            "description": "Real-time telemetry bridge and 6-DOF flight dynamics simulator that brings this AtlasCAD document's evaluated geometry into Unity 3D.",
             "unity": "2022.3",
             "unityRelease": "0f1",
             "documentationUrl": "https://docs.atlascad.io/bridges/unity",
@@ -3961,9 +3917,11 @@ namespace AtlasCAD.Unity
             "status": "healthy",
             "deployment_mode": "containerized_and_standalone",
             "version": env!("CARGO_PKG_VERSION"),
-            "git_commit": "320a907",
-            "timestamp_iso": "2026-11-15T11:30:00Z",
-            "uptime_seconds": 18450,
+            // Set at build time by a release pipeline that knows the commit; absent otherwise,
+            // in which case saying so is the honest answer.
+            "git_commit": option_env!("ATLAS_GIT_COMMIT").unwrap_or("unknown"),
+            "generated_at_unix": now_unix_secs(),
+            "uptime_seconds": now_unix_secs().saturating_sub(self.started_at_unix),
             "services": {
                 "cad_studio": { "status": "running", "port": 8080, "health": "healthy", "features_in_memory": features_count },
                 "command_platform": { "status": "active", "registered_commands": commands_count, "version": "1.0.0" },
@@ -3975,20 +3933,10 @@ namespace AtlasCAD.Unity
                 "cam_worker": { "status": "ready", "engine": "built_in_toolpath_planner" }
             },
             "simulation_engines": {
-                "total_engines": 27,
-                "active_engines": 27,
+                "total_engines": ANALYTICAL_DOMAINS.len(),
+                "active_engines": ANALYTICAL_DOMAINS.len(),
                 "status": "analytical_domains_available",
-                "domains": [
-                    "linear_static_fea", "timoshenko_beams", "elastoplasticity_ramberg_osgood",
-                    "rainflow_fatigue", "composite_clt_tsai_wu", "darcy_weisbach_cfd",
-                    "water_hammer_allievi", "cavitation_rayleigh_plesset", "two_way_fsi",
-                    "hypersonic_aerothermodynamics", "scramjet_combustion", "uhtc_thermal_stress",
-                    "avionics_power_bus_270v", "shock_response_spectrum", "heat_exchangers_lmtd",
-                    "chemical_flash_rachford_rice", "molecular_dynamics_verlet", "robotics_dh_ik",
-                    "power_flow_newton_raphson", "signal_integrity_ipc2141", "biomedical_womersley",
-                    "marine_hydrostatics", "building_physics_iso6946", "solar_hdkr",
-                    "ev_battery_thevenin", "geoscience_hoek_brown", "nuclear_radiation_shielding"
-                ]
+                "domains": ANALYTICAL_DOMAINS
             },
             "export_bridges": {
                 "davinci_resolve": { "status": "available", "formats": ["fcpxml", "edl", "cube_lut", "open_usd_usda"] },
@@ -10185,6 +10133,29 @@ namespace AtlasCAD.Unity
                     .and_then(|v| v.as_str())
                     .unwrap_or("join");
                 let operation = operation_for(requested)?;
+                // A box is placed by its near corner, so a body can be added beside or around an
+                // existing one instead of always landing on the origin's coincident faces.
+                let origin = match req.arguments.get("origin_mm") {
+                    None | Some(serde_json::Value::Null) => [0.0; 3],
+                    Some(value) => {
+                        let axes = value.as_array().filter(|axes| axes.len() == 3);
+                        let parsed = axes.and_then(|axes| {
+                            let mut origin = [0.0; 3];
+                            for (slot, axis) in origin.iter_mut().zip(axes) {
+                                *slot = axis.as_f64()?;
+                            }
+                            Some(origin)
+                        });
+                        match parsed {
+                            Some(origin) if origin.iter().all(|value| value.is_finite()) => origin,
+                            _ => {
+                                return Err(StudioError::BadRequest(
+                                    "origin_mm must be [x, y, z] in millimetres".into(),
+                                ));
+                            }
+                        }
+                    }
+                };
                 let mut created = None;
                 let position = self.mutate_checked(|project| {
                     // The box owns three parameters of its own, so it never re-measures an existing
@@ -10200,8 +10171,14 @@ namespace AtlasCAD.Unity
                             project.add_parameter(name, value)?;
                         }
                     }
-                    let sketch =
-                        project.add_rectangle_sketch("box_width", "box_height", [0.0, 0.0])?;
+                    let sketch = project.add_sketch_on_plane(
+                        SketchProfile::Rectangle {
+                            width_param: "box_width".into(),
+                            height_param: "box_height".into(),
+                        },
+                        [origin[0], origin[1]],
+                        origin[2],
+                    )?;
                     created = Some(project.add_extrude_feature(sketch, "box_depth", operation)?);
                     Ok(())
                 })?;
@@ -10214,6 +10191,7 @@ namespace AtlasCAD.Unity
                     "width_mm": width,
                     "height_mm": height,
                     "depth_mm": depth,
+                    "origin_mm": origin,
                     "operation": requested,
                     "revision": position.revision,
                     "geometry": {
@@ -15937,7 +15915,7 @@ fn route(state: &Arc<Mutex<StudioState>>, request: &http::Request, port: u16) ->
                 "status": "healthy",
                 "version": env!("CARGO_PKG_VERSION"),
                 "service": "atlascad-studio",
-                "solvers_ready": 140,
+                "solvers_ready": ANALYTICAL_DOMAINS.len(),
                 "deterministic": true
             }),
         ),
@@ -16096,7 +16074,7 @@ fn route(state: &Arc<Mutex<StudioState>>, request: &http::Request, port: u16) ->
                         http::Response::new(200, "OK", "model/gltf+json", text.as_bytes().to_vec())
                             .with_header(
                                 "Content-Disposition",
-                                "attachment; filename=\"hypersonic-aircraft.gltf\"",
+                                "attachment; filename=\"model.gltf\"",
                             )
                     }
                     _ => to_json(200, &pkg),

@@ -16,12 +16,6 @@ use std::fmt;
 
 use crate::setup::Setup;
 
-/// The longest single move accepted, in millimetres.
-///
-/// A longer jump is treated as a discontinuity rather than a traverse: no 2.5D strategy needs one,
-/// and a wrong offset or a missing point shows up as a jump.
-pub const MAX_SEGMENT_MM: f64 = 250.0;
-
 /// Distance below which two positions are considered the same point, in millimetres.
 pub const POSITION_TOLERANCE_MM: f64 = 1.0e-6;
 
@@ -418,11 +412,23 @@ impl Toolpath {
             }
 
             if let Some(previous) = previous {
+                // A move never has to be shorter than the part. The envelope check above already
+                // bounds every point, so a move longer than the working volume cannot exist inside
+                // it; capping segments at a fixed length instead refused legitimate traverses and
+                // face passes on any part larger than that cap.
                 let distance = distance(previous, point.position);
                 if distance <= POSITION_TOLERANCE_MM {
                     return Err(ToolpathError::ZeroLengthMove { index });
                 }
-                if distance > MAX_SEGMENT_MM {
+                if distance
+                    > setup
+                        .envelope
+                        .size()
+                        .iter()
+                        .fold(0.0, |sum, side| sum + side * side)
+                        .sqrt()
+                        + POSITION_TOLERANCE_MM
+                {
                     return Err(ToolpathError::Discontinuous { index, distance });
                 }
             }
@@ -456,7 +462,7 @@ pub enum ToolpathError {
     #[error("toolpath point {index} is a zero-length move")]
     ZeroLengthMove { index: usize },
     #[error(
-        "toolpath point {index} jumps {distance} mm, more than the {MAX_SEGMENT_MM} mm maximum"
+        "toolpath point {index} jumps {distance} mm, longer than the machine working volume diagonal"
     )]
     Discontinuous { index: usize, distance: f64 },
     #[error(
