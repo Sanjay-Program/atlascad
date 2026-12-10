@@ -1,0 +1,215 @@
+# AtlasCAD Competitive Program
+
+**As of:** 2026-12-10. **Commit:** `5e7874b`.
+
+This document turns the December 2026 competitor research into a sequenced program. It is written
+against what this repository verifies, not against marketing pages: the authoritative lists are
+[`docs/feature-matrix.md`](../feature-matrix.md), [`docs/cad/CAD_CAPABILITIES.md`](../cad/CAD_CAPABILITIES.md)
+and [`docs/cam/CAM_CAPABILITIES.md`](../cam/CAM_CAPABILITIES.md). Anything not listed there as
+verified is treated as absent here, even when a README sentence sounds grander.
+
+The rule for every module: **a module closes only when its acceptance test runs on a real fixture
+through a real boundary and fails when the behaviour regresses.** A module that compiles or returns
+a plausible payload is not done.
+
+---
+
+## 1. Where AtlasCAD actually stands (verified 2026-12-10)
+
+| Area | Verified today | Not verified / absent |
+|---|---|---|
+| Modelling | Parametric feature tree, sketch profiles, extrude/join/cut/revolve, multi-body, mass properties, patterns, drawing editor, DXF/PDF | 3D fillet/chamfer/shell/sweep/loft, analytic STEP surfaces, direct modelling |
+| Assemblies | Bill of materials, interference checks, clearance reports | Mates/joints, motion, exploded views, assembly drawings |
+| Documentation | Plan drawing, dimensions, DXF/PDF export, GD&T data model only if present in the drawing document | GD&T annotation UI and semantic export, weld/finish symbols, revision tables |
+| Exchange | STEP AP203/AP214 tessellated export, STL, 3MF, glTF 2.0, Unity package | Analytic STEP AP242, IGES, Parasolid/ACIS import, round-trip with commercial readers |
+| Simulation | Linear static, modal, steady-state thermal, 27 analytical domains, real CalculiX/gmsh/ngspice adapters with honest refusal | Nonlinear, buckling FEA, CFD, 5-axis machine simulation |
+| CAM | 2.5D/3-axis toolpaths, feeds/speeds, tool wear, postprocessors, 5-axis kinematic output | 5-axis simultaneous collision-checked toolpaths, turning, nesting |
+| Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
+| Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO | Video encode/decode, loudness measurement |
+
+Verified evidence at this commit: 1,072 workspace tests in 119 suites, 63/63 studio HTTP tests,
+1,572 live-demo assertions (`scripts/live-demo.py`, exit 0), clippy `-D warnings`, fmt clean.
+
+---
+
+## 2. What changed in the market (research notes, December 2026)
+
+These are vendor-documented capabilities that set the bar for the modules below. They are not
+AtlasCAD claims.
+
+| Vendor | Documented 2026 capability | Consequence for us |
+|---|---|---|
+| Onshape (PTC) | Changelog 1.223 (2026-10-30): ISO 13715 edge-condition symbols, Flow (G3) sketch constraint, custom standard-content libraries, URDF subassembly merge; AI Advisor on mobile; Onshape Labs MCP servers (FeatureScript, Metadata, Import/Export, Render Studio, Drawings); CAM Studio in beta | MCP is now table stakes. Our advantage must be that every tool maps to a typed, auditable command — not that we have an MCP server. |
+| SOLIDWORKS (Dassault) | R2026x FD03/FD04: LEO assembly performance analysis, thread simplification, auto-generated drawings incl. section views, GD&T attachment and dimension editing, background drawing updates, assembly-instruction generation | Drawings and large-assembly responsiveness are the AI battleground. Our drawing engine must gain semantic GD&T before AI can help. |
+| Autodesk Fusion | Cloud CAD+CAM+CAE in one subscription; generative design and simulation credits | Bundling is the pricing pressure; AtlasCAD's answer is verified breadth per command, not price alone. |
+| FreeCAD 26.3 | Open-source parametric kernel, Assembly workbench, TechDraw | Our open-source comparison must beat it on verified exchange and honest simulation, not on feature count. |
+
+The pattern: competitors are connecting AI to **their own live data model** through tool protocols.
+AtlasCAD already has the protocol and the audit trail; what it lacks is depth in the geometry and
+documentation that those tools operate on.
+
+---
+
+## 3. Program structure
+
+Work is grouped into eight modules. Each has a single owner-visible outcome, a public interface and
+acceptance tests. Modules are ordered so that later ones do not depend on unverified earlier ones.
+
+### M0 — Trust boundary (continuous, no end date)
+
+**Outcome:** no endpoint, command, tool or workflow can report success for work it did not do.
+
+- Scope: every HTTP handler, `atlas commands exec`, MCP `tools/call`, workflow step, media render.
+- Interface: `StudioError::{BadRequest, Unavailable, SolverRejected}`; MCP `isError: true` with a
+  reason string; workflow task status `Failed` with the executor's message.
+- Acceptance:
+  - `cargo test -p cad-studio --test http_api` passes, including the refusal tests.
+  - `python3 scripts/live-demo.py` exits 0 with engines absent (refusals) and present (real runs).
+  - A grep audit finds no `"status": "rendered"`/`"Success"` literal that is not backed by a
+    produced artefact.
+- Shipped this cycle: command defaults resolved from the registry, MCP tool resolution, colour
+  grade LUT, composition-only media payload.
+
+### M1 — Analytic B-Rep exchange (STEP AP242)
+
+**Outcome:** a commercial reader opens AtlasCAD's STEP with real surfaces, not a triangle soup.
+
+- Scope: `cad-io` STEP writer for planes, cylinders, cones, spheres, tori and B-spline surfaces;
+  `ADVANCED_FACE` with pcurves; units and tolerances; deterministic entity ids.
+- Interface: `export.step.cad` gains `representation: "ap242" | "tessellated"` (default ap242),
+  refusing when the kernel cannot describe a face analytically.
+- Acceptance:
+  - A fixture box, cylinder and filleted plate export; the file contains `B_SPLINE_SURFACE`,
+    `CYLINDRICAL_SURFACE` and `ADVANCED_FACE` entities, and no `TRIANGULATED_FACE_SET` when
+    `representation=ap242`.
+  - Round-trip through an independent reader (OCCT-based checker in CI, not our own parser)
+    reports the same volume within 1e-6 relative and the same face count.
+  - A test fails if the writer silently falls back to tessellation.
+- Competitor bar: every commercial CAD writes analytic AP242. This is the single largest
+  credibility gap.
+
+### M2 — 3D feature depth
+
+**Outcome:** fillet, chamfer, shell, sweep and loft produce valid solids and survive rebuild.
+
+- Scope: `cad-kernel-truck` operations with radius/offset validation; feature-tree nodes with
+  stable ids; rebuild from parameters only.
+- Interface: `cad.solid.fillet`, `cad.solid.chamfer`, `cad.solid.shell`, `cad.solid.sweep`,
+  `cad.solid.loft` commands plus `/api/cad/*`; each refuses impossible input (radius > local
+  thickness) with `422`, never a silent no-op.
+- Acceptance:
+  - Volume and surface-area assertions against closed-form values for a filleted box
+    (r=2 mm: V = 8000 − (4−π)·r²·L, A within 0.1%).
+  - A shell of a 20×20×20 box with t=1 mm yields a closed solid with volume 8000 − 18³.
+  - Rebuild after changing a parameter matches a fresh build byte for byte.
+- Competitor bar: table stakes since the 1990s; today's differentiator is rebuild stability.
+
+### M3 — Assemblies and mates
+
+**Outcome:** components can be positioned by mates, moved, and checked for clash.
+
+- Scope: assembly document, component instances with transforms, mate solver (coincident, concentric,
+  distance, angle, parallel, perpendicular, tangent), degrees-of-freedom reporting, exploded views.
+- Interface: `assembly.*` commands (`create`, `insert_component`, `add_mate`, `solve`, `explode`).
+- Acceptance:
+  - Two blocks with coincident + concentric mates solve to a unique pose; residual < 1e-9.
+  - Over-constrained assemblies report the conflicting mate ids, not a generic failure.
+  - Moving a component re-runs clash detection and the BOM updates quantities.
+- Competitor bar: Onshape assemblies with configurations and center-of-mass tracking; SOLIDWORKS
+  large-assembly performance. We start with correctness, then measure solve time on 1,000 instances.
+
+### M4 — Documentation semantics
+
+**Outcome:** drawings carry machine-readable GD&T, not only lines.
+
+- Scope: feature control frames, datum identifiers, surface finish and weld symbols in the drawing
+  document; DXF export as `DIMENSION`/`TOLERANCE` entities; PDF with vector text.
+- Interface: `drawing.annotation.add`, `drawing.export.dxf` with `semantic: true`.
+- Acceptance:
+  - A drawing with a flatness callout exports DXF containing a `TOLERANCE` entity whose text
+    round-trips through a DXF parser and matches the document.
+  - Deleting the referenced view removes or flags the annotation; no orphan callouts.
+- Competitor bar: SOLIDWORKS FD04 AI attaches GD&T to preselected annotations; that presupposes a
+  semantic model we must build first.
+
+### M5 — Manufacturing reach
+
+**Outcome:** 5-axis simultaneous toolpaths are collision-checked against stock and holder.
+
+- Scope: drive/tilt strategies, machine kinematics, gouge and collision checks, postprocessor
+  output for at least one real 5-axis controller.
+- Interface: `cam.toolpaths.generate` gains `mode: "5axis"`, `machine_id`, `collision_report`.
+- Acceptance:
+  - A impeller-like fixture produces a path with no stock or holder collision (checked by the
+    existing toolpath validator), and the simulated removal matches the target within tolerance.
+  - A deliberately impossible orientation is refused with the offending segment index.
+- Competitor bar: Fusion/Onshape CAM; our claim must be verified simulation, not feature count.
+
+### M6 — Identity and collaboration
+
+**Outcome:** a second user can be granted scoped access and every change is attributable.
+
+- Scope: real credential verification (password + TOTP or OIDC), role enforcement at the handler,
+  per-document revisions with conflict detection, comments anchored to entities.
+- Interface: `/api/auth/*`, `/api/documents/{id}/revisions`, `/api/comments`.
+- Acceptance:
+  - Wrong password, expired token and insufficient role each return 401/403 and write an audit row.
+  - Two clients editing the same revision: the second save returns 409 with the conflicting fields.
+- Note: README SSO/RBAC claims must stay out of marketing until this module's tests pass.
+
+### M7 — Performance and scale
+
+**Outcome:** published numbers on named workloads, not adjectives.
+
+- Scope: rebuild benchmark (1,000-feature part), assembly solve benchmark (1,000 instances),
+  mesh/solve benchmark, HTTP p95 under 50 concurrent clients.
+- Interface: `scripts/bench.py --workload <name>` writing JSON with host, commit, p50/p95.
+- Acceptance: numbers committed under `docs/performance/` and re-run in CI with a 10% regression gate.
+- Competitor bar: SOLIDWORKS' own AI assembly-performance analysis shows users care about open and
+  rebuild time; we need numbers before claiming any.
+
+### M8 — Media and twin depth
+
+**Outcome:** the creative pipeline produces files a real NLE can open.
+
+- Scope: render a frame sequence (even a simple rasteriser) and encode with an external tool when
+  present; measure loudness with an EBU R128 implementation; OTIO/FCPXML validated by schema.
+- Acceptance: a 1-second 320×240 sequence encodes to a playable file (ffprobe), loudness matches
+  the measured value within 0.1 LU, and absence of ffmpeg is a refusal, not a fake "rendered".
+- Shipped this cycle: honest composition payload; the LUT is real, the video is not.
+
+---
+
+## 4. Sequencing and gates
+
+| Order | Module | Depends on | Gate to start |
+|---:|---|---|---|
+| 1 | M1 analytic STEP | — | kernel exposes analytic faces for box/cylinder |
+| 2 | M2 3D features | M1 (validation via exchange) | fillet on box passes volume test |
+| 3 | M3 assemblies | M2 (component solids) | mate solver converges on two-block fixture |
+| 4 | M4 documentation | M3 (assembly views) | GD&T data model lands |
+| 5 | M5 5-axis CAM | M3 (fixtures) | collision validator covers holder |
+| 6 | M6 identity | — (parallel) | auth tests written before code |
+| 7 | M7 performance | M2, M3 | benchmarks exist to regress |
+| 8 | M8 media | — (parallel) | ffmpeg detection path |
+
+M0 runs continuously and blocks every release.
+
+Release gate per module:
+
+1. `cargo test --workspace` green; totals in README updated.
+2. `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` clean.
+3. `scripts/live-demo.py` exit 0 with and without engine binaries.
+4. New acceptance test fails when the feature is reverted (checked by the reviewer).
+5. Docs updated: capability list, known limits and the honest gap table.
+
+---
+
+## 5. What this program will not do
+
+- It will not claim SSO, RBAC enforcement, analytic STEP, assemblies, 5-axis CAM or video encoding
+  before the acceptance tests above exist.
+- It will not add a tool, command or endpoint that returns a plausible payload without running the
+  underlying work.
+- It will not compare AtlasCAD to competitors on feature counts alone; comparisons use the verified
+  column of `docs/feature-matrix.md`.
