@@ -205,7 +205,23 @@ Release gate per module:
 
 ---
 
-## 5. What this program will not do
+## 5. Sources for the December 2026 market notes
+
+- Onshape platform and drawings/assemblies feature pages: <https://www.onshape.com/en/platform>,
+  <https://www.onshape.com/en/features/drawings>
+- Onshape changelog 1.223 (2026-10-30): <https://www.onshape.com/en/changelog>
+- Onshape Labs MCP servers: <https://www.onshape.com/en/features/onshape-labs>
+- Onshape CAM Studio beta: <https://www.onshape.com/en/features/cam-studio>
+- SOLIDWORKS 2026 AI functionality (SP3/SP4): <https://help.solidworks.com/2026/english/WhatsNew/c_wn2026_ai_functionality.htm>,
+  <https://help.solidworks.com/2026/english/WhatsNew/c_wn2026_ai_functionality_sp4_fd04.htm?id=1.0.0>
+- SOLIDWORKS 2026 auto-generated drawings: <https://help.solidworks.com/2026/english/whatsnew/c_wn2026_drawings_auto_generate_drawings_sp4.htm>
+- SOLIDWORKS 2026 what's new: <https://www.solidworks.com/product/whats-new-2026>
+
+Vendor revenue, pricing and funding figures used in the market report are recorded in the chat
+research deliverable; they are not repeated here because they change every quarter and this file is
+about engineering scope, not financial claims.
+
+## 6. What this program will not do
 
 - It will not claim SSO, RBAC enforcement, analytic STEP, assemblies, 5-axis CAM or video encoding
   before the acceptance tests above exist.
