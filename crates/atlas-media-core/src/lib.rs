@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod video;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -12,6 +14,17 @@ pub enum MediaError {
     NotFound(String),
     #[error("Bin not found: {0}")]
     BinNotFound(String),
+    /// A frame buffer or audio sequence cannot be encoded as given.
+    #[error("invalid video: {0}")]
+    InvalidVideo(String),
+    /// The external tool needed for the work is not installed; nothing was produced.
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    /// The external tool ran and refused the job, or produced an unreadable file.
+    #[error("video tool failed: {0}")]
+    Tool(String),
+    #[error("I/O: {0}")]
+    Io(String),
 }
 
 /// SMPTE Timecode representation (HH:MM:SS:FF)

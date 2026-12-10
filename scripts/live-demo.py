@@ -1820,13 +1820,22 @@ def run_live_demo() -> None:
 
         # 15.5 Atlas Media: DaVinci 3-Way Color Wheels & Fairlight Audio Mastering
         media_render = http_request(port, "POST", "/api/media/render", body={})
-        check(media_render.get("status") == "composition_only", "Media composition reports exactly what it computed")
-        check("ProRes 422 HQ" in media_render.get("export_format", ""), "Master export format is Apple ProRes 422 HQ")
+        check(media_render.get("status") == "rendered", "Media render ran instead of describing a composition")
+        check("H.264" in media_render.get("export_format", ""), "Master export format is H.264 MP4")
         check(media_render.get("audio_master", {}).get("limiter_ceiling_db") == -0.1, "Fairlight brickwall limiter set to -0.1 dBFS")
         check(media_render.get("audio_master", {}).get("ebu_r128_lufs_target") == -23.0, "Audio master targets EBU R128 (-23.0 LUFS)")
         check(media_render.get("color_grading", {}).get("lut_size") == 17, "17^3 grade LUT baked from the colour wheels")
-        check("video encode" in media_render.get("not_computed", []), "Payload states that no video encode was performed")
-        print(f"  ✓ 15.5 Atlas Media (DaVinci Grading & Fairlight): 3-Way Color Wheels baked to a 17^3 LUT, audio mixed and honestly reported as composition-only")
+        video = media_render.get("video", {})
+        check(video.get("codec") == "h264" and video.get("verified_by") == "ffprobe", "Encoded video was verified by ffprobe")
+        check(video.get("frames", 0) > 0 and video.get("bytes", 0) > 0, "Rendered file has frames and bytes")
+        check(os.path.exists(video.get("path", "")), "Rendered MP4 exists on disk")
+        measured = media_render.get("audio_master", {}).get("measured_lufs", float("nan"))
+        check(math.isfinite(measured) and measured > -40.0, "Integrated loudness was measured from the tones, not assumed")
+        check(media_render.get("not_computed", None) == [], "Nothing is listed as uncomputed after a real render")
+        media_mp4 = http_request(port, "GET", "/api/media/render.mp4")
+        mp4_bytes = media_mp4.get("_raw", b"")
+        check(mp4_bytes[4:8] == b"ftyp", "The rendered MP4 is downloadable and starts with an ftyp box")
+        print(f"  ✓ 15.5 Atlas Media: {video.get('frames')} frames at {video.get('width')}x{video.get('height')} encoded to H.264 ({video.get('bytes')} bytes), EBU R128 loudness {media_render.get('audio_master', {}).get('measured_lufs'):.1f} LUFS")
 
         # 15.6 Creative MCP Autonomous Agent Tool Calling
         mcp_subdiv = http_request(port, "POST", "/api/mcp", body={

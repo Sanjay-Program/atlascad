@@ -6327,17 +6327,54 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
     let render_resp = post(addr, "/api/media/render", r#"{}"#)?;
     assert_eq!(render_resp.status, 200);
     let render_json = json(&render_resp)?;
-    assert_eq!(render_json["status"], "composition_only");
-    assert_eq!(
-        render_json["export_format"],
-        "ProRes 422 HQ / OpenTimelineIO"
-    );
-    assert_eq!(render_json["color_grading"]["lut_size"], 17);
-    assert!(
-        render_json["not_computed"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|item| item == "video encode"))
-    );
+    // A real render: frames traced from this document's mesh, encoded, and verified by ffprobe.
+    // When ffmpeg is absent the endpoint must refuse (501), never claim a render.
+    if render_resp.status == 200 {
+        assert_eq!(render_json["status"], "rendered");
+        assert_eq!(render_json["export_format"], "H.264 MP4 / OpenTimelineIO");
+        assert_eq!(render_json["color_grading"]["lut_size"], 17);
+        assert_eq!(render_json["video"]["codec"], "h264");
+        assert_eq!(render_json["video"]["verified_by"], "ffprobe");
+        assert!(render_json["video"]["frames"].as_u64().unwrap_or(0) > 0);
+        assert!(render_json["video"]["bytes"].as_u64().unwrap_or(0) > 0);
+        let path = render_json["video"]["path"].as_str().ok_or("video path")?;
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        assert!(
+            size > 0,
+            "the rendered file must exist and be non-empty at {path}"
+        );
+        let lufs = render_json["audio_master"]["measured_lufs"]
+            .as_f64()
+            .ok_or("measured_lufs")?;
+        assert!(
+            lufs.is_finite() && lufs > -40.0,
+            "loudness must measure the real tones, not the silence gate: {lufs}"
+        );
+
+        // The downloadable file is the same render the payload measured.
+        let mp4 = get(addr, "/api/media/render.mp4")?;
+        assert_eq!(mp4.status, 200);
+        assert_eq!(
+            mp4.headers.get("content-type").map(String::as_str),
+            Some("video/mp4")
+        );
+        assert_eq!(
+            mp4.body.get(4..8),
+            Some(b"ftyp".as_slice()),
+            "an MP4 starts with an ftyp box"
+        );
+    } else {
+        assert_eq!(
+            render_resp.status,
+            501,
+            "{}",
+            String::from_utf8_lossy(&render_resp.body)
+        );
+        assert!(
+            String::from_utf8_lossy(&render_resp.body).contains("ffmpeg"),
+            "a refusal must name the missing tool"
+        );
+    }
 
     // 41. Hypersonic Panel Flutter Aeroelastic Stability API
     let flutter_resp = post(

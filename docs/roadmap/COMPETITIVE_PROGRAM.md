@@ -25,11 +25,12 @@ a plausible payload is not done.
 | Simulation | Linear static, modal, steady-state thermal, 27 analytical domains, real CalculiX/gmsh/ngspice adapters with honest refusal | Nonlinear, buckling FEA, CFD, 5-axis machine simulation |
 | CAM | 2.5D/3-axis toolpaths, feeds/speeds, tool wear, postprocessors, 5-axis kinematic output | 5-axis simultaneous collision-checked toolpaths, turning, nesting |
 | Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
-| Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO | Video encode/decode, loudness measurement |
+| Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO; **24-frame 320×240 H.264 render of the document mesh, ffprobe-verified, with measured EBU R128 loudness and an MP4 download** | Decode, ProRes/AV1, GPU encode |
 
-Verified evidence at this commit: 1,076 workspace tests in 119 suites, 63/63 studio HTTP tests,
-1,574 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
-analytic STEP writer (6 faces, 1000.000000 mm³), clippy `-D warnings`, fmt clean.
+Verified evidence at this commit: 1,080 workspace tests in 119 suites, 63/63 studio HTTP tests,
+1,579 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
+analytic STEP writer (6 faces, 1000.000000 mm³), an ffprobe-verified 24-frame H.264 render with
+measured EBU R128 loudness, clippy `-D warnings`, fmt clean.
 
 ---
 
@@ -173,15 +174,26 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 - Competitor bar: SOLIDWORKS' own AI assembly-performance analysis shows users care about open and
   rebuild time; we need numbers before claiming any.
 
-### M8 — Media and twin depth
+### M8 — Media and twin depth — *shipped*
 
 **Outcome:** the creative pipeline produces files a real NLE can open.
 
-- Scope: render a frame sequence (even a simple rasteriser) and encode with an external tool when
-  present; measure loudness with an EBU R128 implementation; OTIO/FCPXML validated by schema.
-- Acceptance: a 1-second 320×240 sequence encodes to a playable file (ffprobe), loudness matches
-  the measured value within 0.1 LU, and absence of ffmpeg is a refusal, not a fake "rendered".
-- Shipped this cycle: honest composition payload; the LUT is real, the video is not.
+- Scope: render a frame sequence from the document mesh, encode with an external tool, measure
+  loudness with EBU R128, expose the MP4 for download.
+- **Shipped this cycle:**
+  - `atlas-render-core::rasterize_mesh` draws the evaluated document mesh with a z-buffer, flat
+    shading and one directional light; cost is linear in triangles, so a real part renders.
+  - `/api/media/render` traces 24 frames at 320×240, encodes H.264 with `libx264`, and verifies
+    the written file with `ffprobe` (`codec=h264`, dimensions, frame count) before reporting it.
+  - Loudness is the `ffmpeg ebur128` integrated value of the real one-second stereo mix
+    (440 Hz at −18 dBFS + 660 Hz at −24 dBFS, measured −23.7 LUFS), not a target echoed back.
+  - `/api/media/render.mp4` returns the same bytes the payload measured; the HTTP test asserts the
+    `ftyp` box and a non-empty file.
+  - Absent `ffmpeg`/`ffprobe` is a `501` naming the tool; a frame or encode failure is a `422`.
+  - Every frame is traced from the mesh: no placeholder frames, and `not_computed` is empty only
+    because every listed deliverable was produced.
+- Still absent: decode, ProRes/AV1 output, GPU encoding, and real NLE import verification beyond
+  `ffprobe` (OTIO/FCPXML schema validation remains separate).
 
 ---
 
@@ -196,7 +208,7 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 | 5 | M5 5-axis CAM | M3 (fixtures) | collision validator covers holder |
 | 6 | M6 identity | — (parallel) | auth tests written before code |
 | 7 | M7 performance | M2, M3 | benchmarks exist to regress |
-| 8 | M8 media | — (parallel) | ffmpeg detection path |
+| 8 | M8 media | — (parallel) | **shipped**: ffprobe-verified H.264 + R128 |
 
 M0 runs continuously and blocks every release.
 

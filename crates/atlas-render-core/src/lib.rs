@@ -358,6 +358,127 @@ impl RenderScene {
     }
 }
 
+/// Rasterise a triangle mesh with a z-buffer and flat shading.
+///
+/// The ray tracer costs one intersection test per pixel per triangle, which is fine for the handful
+/// of primitives it was written for and unusable for a real part. This path costs one projection
+/// per triangle plus the pixels it actually covers, so a 200 000-triangle body at 320x240 is
+/// cheap. Triangles are two-sided (an open shell still shades) and coordinates are in the camera's
+/// own units.
+pub fn rasterize_mesh(
+    positions: &[[f64; 3]],
+    triangles: &[[u32; 3]],
+    camera: &PerspectiveCamera,
+    width: u32,
+    height: u32,
+    albedo: [f64; 3],
+    light: &DirectionalLight,
+) -> Result<Vec<u8>, RenderError> {
+    if width == 0 || height == 0 {
+        return Err(RenderError::InvalidDimensions(width, height));
+    }
+    let pixels = (width * height) as usize;
+    let mut image = vec![0u8; pixels * 3];
+    let mut depth = vec![f64::INFINITY; pixels];
+
+    // A neutral studio background, slightly darker at the bottom.
+    for y in 0..height as usize {
+        let t = y as f64 / height.max(1) as f64;
+        let base = (18.0 + 22.0 * (1.0 - t)) as u8;
+        for x in 0..width as usize {
+            let idx = (y * width as usize + x) * 3;
+            image[idx] = base;
+            image[idx + 1] = base;
+            image[idx + 2] = (base as f64 * 1.12).min(255.0) as u8;
+        }
+    }
+
+    let forward = normalize(sub(camera.target, camera.position));
+    let right = normalize(cross(forward, camera.up));
+    let up = cross(right, forward);
+    let tan_half = (camera.fov_deg.to_radians() * 0.5).tan();
+    let aspect = width as f64 / height as f64;
+    let project = |point: [f64; 3]| -> Option<(f64, f64, f64)> {
+        let rel = sub(point, camera.position);
+        let z = dot(rel, forward);
+        if !(z.is_finite() && z > 1e-9) {
+            return None;
+        }
+        let x = dot(rel, right) / (z * tan_half * aspect);
+        let y = dot(rel, up) / (z * tan_half);
+        Some((
+            (x * 0.5 + 0.5) * width as f64,
+            (0.5 - y * 0.5) * height as f64,
+            z,
+        ))
+    };
+
+    let light_dir = normalize(light.direction);
+    for triangle in triangles {
+        let (Some(&i0), Some(&i1), Some(&i2)) =
+            (triangle.first(), triangle.get(1), triangle.get(2))
+        else {
+            continue;
+        };
+        let (Some(&p0), Some(&p1), Some(&p2)) = (
+            positions.get(i0 as usize),
+            positions.get(i1 as usize),
+            positions.get(i2 as usize),
+        ) else {
+            continue;
+        };
+        let normal = normalize(cross(sub(p1, p0), sub(p2, p0)));
+        // Two-sided: a face turned away from the camera is lit by the same light, because an open
+        // shell has no inside to be dark.
+        let diffuse = dot(normal, light_dir).abs().max(0.0) * light.intensity;
+        let shade = (0.18 + 0.82 * diffuse).min(2.0);
+        let rgb = [
+            albedo[0] * light.color[0] * shade,
+            albedo[1] * light.color[1] * shade,
+            albedo[2] * light.color[2] * shade,
+        ];
+        let (Some(a), Some(b), Some(c)) = (project(p0), project(p1), project(p2)) else {
+            continue;
+        };
+
+        let min_x = a.0.min(b.0).min(c.0).floor().max(0.0) as u32;
+        let max_x = (a.0.max(b.0).max(c.0).ceil() as i64).clamp(0, width as i64 - 1) as u32;
+        let min_y = a.1.min(b.1).min(c.1).floor().max(0.0) as u32;
+        let max_y = (a.1.max(b.1).max(c.1).ceil() as i64).clamp(0, height as i64 - 1) as u32;
+        if min_x > max_x || min_y > max_y {
+            continue;
+        }
+        let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        if area.abs() < 1e-12 {
+            continue;
+        }
+
+        for y in min_y..=max_y {
+            let py = y as f64 + 0.5;
+            for x in min_x..=max_x {
+                let px = x as f64 + 0.5;
+                let w0 = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) / area;
+                let w1 = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                    continue;
+                }
+                let z = w0 * a.2 + w1 * b.2 + w2 * c.2;
+                let idx = (y * width + x) as usize;
+                if z <= 0.0 || z >= depth[idx] {
+                    continue;
+                }
+                depth[idx] = z;
+                let base = idx * 3;
+                image[base] = (rgb[0].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8;
+                image[base + 1] = (rgb[1].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8;
+                image[base + 2] = (rgb[2].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8;
+            }
+        }
+    }
+    Ok(image)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +516,58 @@ mod tests {
             let center_idx = (8 * 16 + 8) * 3;
             assert!(buf[center_idx] > 50, "Red channel should be illuminated");
         }
+    }
+
+    #[test]
+    fn rasterizer_covers_the_face_and_a_nearer_triangle_wins() -> Result<(), RenderError> {
+        let camera = PerspectiveCamera::new(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            60.0,
+            1.0,
+        );
+        let light = DirectionalLight {
+            direction: [0.0, 0.0, -1.0],
+            color: [1.0, 1.0, 1.0],
+            intensity: 1.0,
+        };
+        let near = [[-1.0, -1.0, -5.0], [1.0, -1.0, -5.0], [0.0, 1.0, -5.0]];
+        let far = [[-1.0, -1.0, -6.0], [1.0, -1.0, -6.0], [0.0, 1.0, -6.0]];
+        let positions: Vec<[f64; 3]> = near.iter().chain(far.iter()).copied().collect();
+        let albedo = [0.8, 0.4, 0.2];
+
+        let only_near = rasterize_mesh(
+            &positions[..3],
+            &[[0, 1, 2]],
+            &camera,
+            32,
+            32,
+            albedo,
+            &light,
+        )?;
+        let both = rasterize_mesh(
+            &positions,
+            &[[0, 1, 2], [3, 4, 5]],
+            &camera,
+            32,
+            32,
+            albedo,
+            &light,
+        )?;
+        assert_eq!(
+            only_near, both,
+            "the far triangle must not overwrite the near one"
+        );
+
+        let centre = ((16 * 32) + 16) * 3;
+        assert!(
+            both[centre] > both[0] + 20,
+            "the covered pixel must be lit: centre {}, background {}",
+            both[centre],
+            both[0]
+        );
+        assert_eq!(both.len(), 32 * 32 * 3);
+        Ok(())
     }
 }

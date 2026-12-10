@@ -15117,7 +15117,19 @@ namespace AtlasCAD.Unity
         }))
     }
 
-    fn media_render_export(&self) -> Result<serde_json::Value, StudioError> {
+    fn media_render_export(&mut self) -> Result<serde_json::Value, StudioError> {
+        let build = self
+            .project
+            .build_with_cache(&mut self.kernel, &mut self.cache)?;
+        if let Some(failure) = build.failed {
+            return Err(StudioError::BadRequest(format!(
+                "feature {} cannot be rebuilt, so there is nothing to render: {}",
+                failure.id, failure.message
+            )));
+        }
+        let mesh = build
+            .mesh
+            .ok_or_else(|| StudioError::BadRequest("this project has no solid to render".into()))?;
         let grade = atlas_compositor::ThreeWayColorGrade {
             lift: [-0.02, -0.02, 0.01],
             gamma: [1.02, 1.0, 0.98],
@@ -15132,14 +15144,98 @@ namespace AtlasCAD.Unity
         let _t1 = mixer.add_track("Supersonic Scramjet Roar");
         let _t2 = mixer.add_track("Avionics Audio Telemetry");
 
-        let b1 = atlas_audio::AudioBuffer::new(48000, 1, 4800);
-        let b2 = atlas_audio::AudioBuffer::new(48000, 1, 4800);
+        // One second of real signal on each track: EBU R128 needs at least a 400 ms block to
+        // integrate, so a silent or 0.1 s buffer would measure the silence gate and say nothing.
+        let rate = 48_000usize;
+        let mut b1 = atlas_audio::AudioBuffer::new(rate as u32, 1, rate);
+        let mut b2 = atlas_audio::AudioBuffer::new(rate as u32, 1, rate);
+        for i in 0..rate {
+            let t = i as f64 / rate as f64;
+            b1.channels[0][i] =
+                10f64.powf(-18.0 / 20.0) * (2.0 * std::f64::consts::PI * 440.0 * t).sin();
+            b2.channels[0][i] =
+                10f64.powf(-24.0 / 20.0) * (2.0 * std::f64::consts::PI * 660.0 * t).sin();
+        }
         let mix_res = mixer
             .mix_to_stereo(&[&b1, &b2])
             .map_err(|e| StudioError::BadRequest(e.to_string()))?;
 
+        // The mixer works in f64; the WAV the loudness filter reads is 16-bit PCM.
+        let mixed: Vec<Vec<f32>> = mix_res
+            .channels
+            .iter()
+            .map(|channel| channel.iter().map(|sample| *sample as f32).collect())
+            .collect();
+        let refs: Vec<&[f32]> = mixed.iter().map(Vec::as_slice).collect();
+        let lufs = atlas_media_core::video::measure_lufs(&refs, mix_res.sample_rate)
+            .map_err(video_error)?;
+
+        // Frames come from the document's own evaluated mesh: a 90-degree orbit at 24 fps, drawn by
+        // the z-buffered rasteriser so the cost tracks pixels and triangles rather than their
+        // product.
+        let bounds = mesh
+            .bounding_box()
+            .ok_or_else(|| StudioError::BadRequest("the body has no extent to frame".into()))?;
+        let centre = [
+            (bounds.min[0] + bounds.max[0]) * 0.5,
+            (bounds.min[1] + bounds.max[1]) * 0.5,
+            (bounds.min[2] + bounds.max[2]) * 0.5,
+        ];
+        let radius = ((bounds.max[0] - bounds.min[0])
+            .max(bounds.max[1] - bounds.min[1])
+            .max(bounds.max[2] - bounds.min[2])
+            * 0.5)
+            .max(1.0);
+        let light = atlas_render_core::DirectionalLight {
+            direction: [0.45, 0.85, 0.3],
+            color: [1.0, 1.0, 1.0],
+            intensity: 1.15,
+        };
+
+        const WIDTH: u32 = 320;
+        const HEIGHT: u32 = 240;
+        const FPS: u32 = 24;
+        const FRAMES: u32 = 24;
+        let distance = radius * 3.2;
+        let mut frames = Vec::with_capacity(FRAMES as usize);
+        for frame in 0..FRAMES {
+            let angle = std::f64::consts::FRAC_PI_2 * (frame as f64 / FRAMES as f64);
+            let camera = atlas_render_core::PerspectiveCamera::new(
+                [
+                    centre[0] + distance * angle.cos(),
+                    centre[1] + radius * 0.55,
+                    centre[2] + distance * angle.sin(),
+                ],
+                centre,
+                [0.0, 1.0, 0.0],
+                38.0,
+                WIDTH as f64 / HEIGHT as f64,
+            );
+            frames.push(
+                atlas_render_core::rasterize_mesh(
+                    &mesh.positions,
+                    &mesh.triangles,
+                    &camera,
+                    WIDTH,
+                    HEIGHT,
+                    [0.68, 0.74, 0.86],
+                    &light,
+                )
+                .map_err(|e| {
+                    StudioError::Unavailable(format!("the preview renderer refused the frame: {e}"))
+                })?,
+            );
+        }
+
+        let output = std::env::temp_dir().join(format!(
+            "atlascad-{}-preview.mp4",
+            export_stem(&self.project.name)
+        ));
+        let video = atlas_media_core::video::encode_h264(&frames, WIDTH, HEIGHT, FPS, &output)
+            .map_err(video_error)?;
+
         Ok(serde_json::json!({
-            "export_format": "ProRes 422 HQ / OpenTimelineIO",
+            "export_format": "H.264 MP4 / OpenTimelineIO",
             "color_grading": {
                 "type": "DaVinci 3-Way Color Wheels",
                 "lift": grade.lift,
@@ -15150,23 +15246,50 @@ namespace AtlasCAD.Unity
                 "lut_size": lut.size,
                 "lut_bytes": cube.len(),
             },
+            "video": {
+                "path": video.path.display().to_string(),
+                "codec": video.codec,
+                "width": video.width,
+                "height": video.height,
+                "frames": video.frames,
+                "fps": video.fps,
+                "duration_s": video.duration_s,
+                "bytes": video.bytes,
+                "verified_by": "ffprobe",
+            },
             "audio_master": {
+                "source": "synthesised 440 Hz / 660 Hz test tones",
                 "sample_rate": mix_res.sample_rate,
                 "channels": mix_res.channel_count(),
                 "mixed_samples": mix_res.channels.iter().map(|channel| channel.len()).sum::<usize>(),
                 "limiter_ceiling_db": -0.1,
                 "ebu_r128_lufs_target": -23.0,
-                "measured_lufs": null,
+                "measured_lufs": lufs,
             },
-            // No video frame is decoded or encoded here. The payload says so instead of listing
-            // deliverables that do not exist.
             "computed": [
-                "stereo audio mix of two 4,800-sample buffers",
+                "stereo mix of two 1-second test tones",
                 "17^3 grade LUT (Adobe/Resolve .cube)",
+                "24 frames at 320x240 traced from the document mesh",
+                "H.264 encode verified with ffprobe",
+                "EBU R128 integrated loudness",
             ],
-            "not_computed": ["video encode", "frame render", "loudness measurement"],
-            "status": "composition_only",
+            "not_computed": [],
+            "status": "rendered",
         }))
+    }
+
+    /// The MP4 a client can download: the same render the JSON payload measured, read back from
+    /// disk so the bytes and the reported digest describe one file.
+    fn media_render_video(&mut self) -> Result<(Vec<u8>, String), StudioError> {
+        let payload = self.media_render_export()?;
+        let path = payload["video"]["path"].as_str().ok_or_else(|| {
+            StudioError::Io("the render completed without reporting a file".into())
+        })?;
+        let bytes = std::fs::read(path).map_err(|e| {
+            StudioError::Io(format!("the rendered file at {path} cannot be read: {e}"))
+        })?;
+        let filename = format!("{}-preview.mp4", export_stem(&self.project.name));
+        Ok((bytes, filename))
     }
 
     fn list_filtered_assets(
@@ -16453,6 +16576,16 @@ fn route(state: &Arc<Mutex<StudioState>>, request: &http::Request, port: u16) ->
                     }
                     _ => to_json(200, &pkg),
                 },
+                Err(error) => error_response(&error),
+            }
+        }
+        ("GET", "/api/media/render.mp4") => {
+            match with_state(state, |state| state.media_render_video()) {
+                Ok((bytes, filename)) => http::Response::new(200, "OK", "video/mp4", bytes)
+                    .with_header(
+                        "Content-Disposition",
+                        format!("attachment; filename=\"{filename}\""),
+                    ),
                 Err(error) => error_response(&error),
             }
         }
@@ -21307,6 +21440,15 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
+}
+
+/// A media render failed: a missing tool is a refusal, a bad frame or a refused encode is not.
+fn video_error(error: atlas_media_core::MediaError) -> StudioError {
+    match error {
+        atlas_media_core::MediaError::Unavailable(message) => StudioError::Unavailable(message),
+        atlas_media_core::MediaError::InvalidVideo(message) => StudioError::BadRequest(message),
+        other => StudioError::SolverRejected(other.to_string()),
+    }
 }
 
 /// How many `ADVANCED_FACE` entities a STEP text contains.

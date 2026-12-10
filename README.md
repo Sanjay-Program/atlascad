@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.94%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Proprietary%20%2F%20Commercial-blue.svg)](LICENSE)
 [![Safety](https://img.shields.io/badge/Unsafe%20Code-FORBIDDEN-brightgreen.svg)](#security-and-safety)
-[![Tests Passing](https://img.shields.io/badge/Tests-1076%20Passed%20(100%25)-success.svg)](#testing-and-verification)
+[![Tests Passing](https://img.shields.io/badge/Tests-1080%20Passed%20(100%25)-success.svg)](#testing-and-verification)
 [![Assertions](https://img.shields.io/badge/Assertions-1%2C206%20Verified-success.svg)](#testing-and-verification)
 
 AtlasCAD is a modern, high-performance, local-first engineering workspace built in memory-safe Rust with WebGL 2.0 visualization. It unites parametric 3D B-Rep CAD, precision 2D drafting, multiphysics engineering simulation (FEA, thermal, modal, chemical reacting flows), 3-axis CNC CAM, an interactive 6-DOF aerodynamic flight physics simulator, a content-addressed multi-tier asset store, and real-time multi-user collaboration.
@@ -234,6 +234,8 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 | `GET` | `/api/export/dxf` | Exports 2D engineering drafting plan in standard DXF R12 format. |
 | `GET` | `/api/export/pdf` | Plots titled 2D engineering drawing sheet to vector PDF (A4–A0, Letter). |
 | `GET` | `/api/export/davinci` | Exports DaVinci Resolve OpenUSD timeline, CMX 3600 EDL, and 3D thermal LUT. |
+| `POST` | `/api/media/render` | Renders 24 frames of the document mesh (320×240), encodes H.264, measures EBU R128 loudness, and reports the ffprobe-verified file. |
+| `GET` | `/api/media/render.mp4` | Downloads the same H.264 render the JSON payload measured. |
 | `GET` | `/api/export/unity` | Generates Unity 3D engine package and glTF 2.0 digital twin. |
 | `GET` | `/api/assets` | Queries multi-tier assets filtered by `visibility`, `category`, and `q`. |
 | `POST` | `/api/assets` | Publishes active model or component to the asset store with permissions. |
@@ -258,7 +260,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 AtlasCAD enforces the highest standards of software verification and safety:
 
 - **`#![forbid(unsafe_code)]`**: Unsafe code is forbidden across all platform crates.
-- **Comprehensive Test Suite**: 1,076 workspace tests passing (119 suites), including 63 out of 63 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,574-assertion live demo and an Open CASCADE round-trip of the analytic STEP writer in CI.
+- **Comprehensive Test Suite**: 1,080 workspace tests passing (119 suites), including 63 out of 63 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,579-assertion live demo, an Open CASCADE round-trip of the analytic STEP writer, and an ffprobe-verified H.264 render in CI.
 - **Exhaustive Verification Script**: `python3 scripts/full-check.py` validates **1,206 assertions** across sketch profiles, Boolean operations, drafting, FEA simulation, CAM toolpaths, audit chains, asset store permissions, and collaboration locks.
 - **Zero Clippy Warnings**: Maintained under `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 

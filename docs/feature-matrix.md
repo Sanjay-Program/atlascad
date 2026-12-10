@@ -66,6 +66,15 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 | DWSIM | **Benchmark adapter** | `Automation3` builds and solves a pure-water flowsheet on the .NET runtime; the steam-tables enthalpy matches IAPWS-IF97 to 0.0048 %. `/api/engines/run` refuses for DWSIM with `501`: its only entry point is an in-process API call, so a job would be code inside the automating session rather than data the solver reads. The other nineteen adapted engines do run submitted jobs (see the row above); DWSIM is one of the two that refuse, with OpenSees. See `PR-008` |
 | Regulatory certification / sign-off | **Absent** | `/api/report` returns a `DRAFT_NOT_RELEASED` report with measured volume and unassessed mass; no sign-offs are created |
 
+## Creative media
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Preview render of the document mesh | **Verified** | `atlas-render-core::rasterize_mesh` (z-buffer, flat shading) draws the evaluated mesh; 24 frames at 320×240 from a 90° orbit. Unit test proves a nearer triangle occludes a farther one |
+| H.264 encode and file verification | **Verified** | `/api/media/render` writes 24 ppm frames and runs `ffmpeg -c:v libx264`; `ffprobe` must report `codec=h264`, the requested dimensions and a non-zero frame count before the payload says `rendered`. `GET /api/media/render.mp4` serves the same bytes (HTTP test checks the `ftyp` box) |
+| EBU R128 loudness | **Verified** | `ffmpeg ebur128` integrated loudness of the real stereo mix: a 1 kHz −23 dBFS test tone measures −23 LUFS in the unit test; the endpoint's 440/660 Hz mix measures −23.7 LUFS. Absent ffmpeg returns `501`, never a target value |
+| Grade LUT | **Verified** | 3-way grade baked to a 17³ `.cube` (lattice exactness 1e-12, round-trip 1e-5) |
+
 ## Agents and automation
 
 | Capability | Status | Note and evidence |
