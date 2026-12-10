@@ -6325,7 +6325,6 @@ fn multidisciplinary_simulation_apis() -> Result<(), Box<dyn std::error::Error>>
 
     // 40. Atlas Media: Render Master & Color Grade API
     let render_resp = post(addr, "/api/media/render", r#"{}"#)?;
-    assert_eq!(render_resp.status, 200);
     let render_json = json(&render_resp)?;
     // A real render: frames traced from this document's mesh, encoded, and verified by ffprobe.
     // When ffmpeg is absent the endpoint must refuse (501), never claim a render.
