@@ -54,20 +54,21 @@ jobs:
       # The workspace gate runs without these tools on purpose (the tests then assert the honest
       # refusal). This job installs them so the encode and the foreign STEP reader are actually
       # exercised.
-      - name: install ffmpeg and a python venv
+      - name: install ffmpeg and pip
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg python3-venv
+          sudo apt-get install -y ffmpeg python3-pip
 
+      # `python3 -m venv` on this image creates a venv without pip, so the bindings are installed
+      # into the runner's own interpreter (a disposable CI machine) instead.
       - name: install Open CASCADE bindings
         run: |
-          python3 -m venv target/occt-venv
-          target/occt-venv/bin/pip install --disable-pip-version-check cadquery-ocp
+          python3 -m pip install --disable-pip-version-check --break-system-packages cadquery-ocp
 
       - name: export the fixture and read it back with OCCT
         run: |
           cargo run -q -p cad-kernel-truck --example step_fixtures -- target/step-fixtures
-          target/occt-venv/bin/python scripts/check-step-occt.py \
+          python3 scripts/check-step-occt.py \
             target/step-fixtures/box.stp --expect-faces 6 --expect-volume 1000
 
       - name: encode a real MP4 and measure loudness
