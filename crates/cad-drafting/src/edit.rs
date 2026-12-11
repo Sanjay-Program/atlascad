@@ -224,6 +224,21 @@ pub fn translate_entity(kind: &EntityKind, dx: f64, dy: f64) -> Result<EntityKin
             scale: *scale,
             rotation_degrees: *rotation_degrees,
         },
+        EntityKind::ToleranceFrame {
+            characteristic,
+            tolerance_mm,
+            datums,
+            at,
+            height,
+            anchored_to,
+        } => EntityKind::ToleranceFrame {
+            characteristic: *characteristic,
+            tolerance_mm: *tolerance_mm,
+            datums: datums.clone(),
+            at: shift(at),
+            height: *height,
+            anchored_to: *anchored_to,
+        },
     };
     Ok(res)
 }
@@ -372,6 +387,21 @@ pub fn rotate_entity(
             scale: *scale,
             rotation_degrees: (rotation_degrees + angle_deg).rem_euclid(360.0),
         },
+        EntityKind::ToleranceFrame {
+            characteristic,
+            tolerance_mm,
+            datums,
+            at,
+            height,
+            anchored_to,
+        } => EntityKind::ToleranceFrame {
+            characteristic: *characteristic,
+            tolerance_mm: *tolerance_mm,
+            datums: datums.clone(),
+            at: rot(at),
+            height: *height,
+            anchored_to: *anchored_to,
+        },
     };
     Ok(res)
 }
@@ -480,6 +510,23 @@ pub fn scale_entity(
             position: sc(position),
             scale: [scale[0] * factor, scale[1] * factor],
             rotation_degrees: *rotation_degrees,
+        },
+        EntityKind::ToleranceFrame {
+            characteristic,
+            tolerance_mm,
+            datums,
+            at,
+            height,
+            anchored_to,
+        } => EntityKind::ToleranceFrame {
+            characteristic: *characteristic,
+            // The zone is a length in document units, so a scaled drawing's zone scales with the
+            // unit, not with the geometry: converting the frame's own height is the same decision.
+            tolerance_mm: *tolerance_mm,
+            datums: datums.clone(),
+            at: sc(at),
+            height: height * factor,
+            anchored_to: *anchored_to,
         },
     };
     Ok(res)
@@ -661,6 +708,21 @@ pub fn mirror_entity(
                 rotation_degrees: (2.0 * axis_angle_deg - rotation_degrees).rem_euclid(360.0),
             }
         }
+        EntityKind::ToleranceFrame {
+            characteristic,
+            tolerance_mm,
+            datums,
+            at,
+            height,
+            anchored_to,
+        } => EntityKind::ToleranceFrame {
+            characteristic: *characteristic,
+            tolerance_mm: *tolerance_mm,
+            datums: datums.clone(),
+            at: mir(at),
+            height: *height,
+            anchored_to: *anchored_to,
+        },
     };
     Ok(res)
 }
@@ -828,7 +890,8 @@ pub fn offset_entity(
         | EntityKind::Text { .. }
         | EntityKind::Dimension { .. }
         | EntityKind::RadialDimension { .. }
-        | EntityKind::Insert { .. } => Err(DraftError::Invalid(format!(
+        | EntityKind::Insert { .. }
+        | EntityKind::ToleranceFrame { .. } => Err(DraftError::Invalid(format!(
             "offset is not supported on {}",
             kind.label()
         ))),
@@ -1695,6 +1758,7 @@ pub fn polar_array_entities(
                     }
                     EntityKind::RadialDimension { target, .. } => *target,
                     EntityKind::Insert { position, .. } => *position,
+                    EntityKind::ToleranceFrame { at, .. } => *at,
                     EntityKind::Spline { points, .. } => {
                         let sx: f64 = points.iter().map(|p| p[0]).sum();
                         let sy: f64 = points.iter().map(|p| p[1]).sum();

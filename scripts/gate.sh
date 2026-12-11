@@ -44,6 +44,15 @@ cargo run "${OFFLINE[@]}" -q -p cad-cli --bin atlas -- assembly solve \
   --job testdata/assembly/pin-in-hole.json --out target/assembly-solved.json
 python3 scripts/check-assembly-mates.py target/assembly-solved.json
 
+step "drawing GD&T callout (foreign reader, when ezdxf is installed)"
+if python3 -c 'import ezdxf' 2>/dev/null; then
+  cargo run "${OFFLINE[@]}" -q -p cad-drafting --example gdt_fixture -- target/gdt-fixtures
+  python3 scripts/check-dxf-gdt.py target/gdt-fixtures/flatness.dxf \
+    --expect-content "FLATNESS 0.05 A B" --expect-insert 20,40 --expect-layer 0
+else
+  echo "ezdxf is not installed: the DXF TOLERANCE entity is only round-tripped by the crate itself"
+fi
+
 step "analytic kernel corpus"
 cargo run "${OFFLINE[@]}" -q -p cad-kernel-truck --example corpus
 

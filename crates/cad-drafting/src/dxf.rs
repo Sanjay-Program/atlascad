@@ -177,6 +177,13 @@ pub fn from_dxf(name: &str, document: DocumentId, text: &str) -> Result<DxfImpor
                 entities.push((layer_of(record), entity(record)?));
                 index += 1;
             }
+            "TOLERANCE" if section == "ENTITIES" => {
+                match tolerance_frame(record)? {
+                    Some(kind) => entities.push((layer_of(record), kind)),
+                    None => bump(&mut skipped, "TOLERANCE"),
+                }
+                index += 1;
+            }
             "INSERT" if section == "ENTITIES" => {
                 let layer = layer_of(record);
                 let block_name = text_group(record, 2).unwrap_or_default().trim().to_string();
@@ -367,6 +374,30 @@ fn entity(record: &Record) -> Result<EntityKind, DraftError> {
             "`{other}` is not an entity this reader writes"
         ))),
     }
+}
+
+/// A `TOLERANCE` record whose content is this document's canonical frame string.
+///
+/// DXF content can also be a `gdt.shx` glyph string (`{\Fgdt;c}%%v0.05`). This model does not
+/// invent a characteristic from an escape it cannot decode, so such a record is reported as
+/// skipped and the caller sees a callout was not read rather than a guessed one appearing.
+fn tolerance_frame(record: &Record) -> Result<Option<EntityKind>, DraftError> {
+    let Some(content) = text_group(record, 1) else {
+        return Ok(None);
+    };
+    let Some((characteristic, tolerance_mm, datums)) = EntityKind::parse_tolerance_content(content)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(EntityKind::ToleranceFrame {
+        characteristic,
+        tolerance_mm,
+        datums,
+        at: [number(record, 10)?, number(record, 20)?],
+        // A `TOLERANCE` record has no height group; the document restores the stated default.
+        height: crate::DEFAULT_TOLERANCE_HEIGHT,
+        anchored_to: None,
+    }))
 }
 
 /// Read a `POLYLINE` record and the `VERTEX` records that follow it, through `SEQEND`.

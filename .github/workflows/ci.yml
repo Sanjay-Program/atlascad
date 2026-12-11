@@ -77,6 +77,15 @@ jobs:
             --job testdata/assembly/pin-in-hole.json --out target/assembly-solved.json
           python3 scripts/check-assembly-mates.py target/assembly-solved.json
 
+      # The workspace tests round-trip the frame through AtlasCAD's own reader. This step proves a
+      # foreign DXF reader sees a real TOLERANCE entity with the same meaning.
+      - name: export a GD&T callout and read it back with ezdxf
+        run: |
+          python3 -m pip install --disable-pip-version-check --break-system-packages ezdxf
+          cargo run -q -p cad-drafting --example gdt_fixture -- target/gdt-fixtures
+          python3 scripts/check-dxf-gdt.py target/gdt-fixtures/flatness.dxf \
+            --expect-content "FLATNESS 0.05 A B" --expect-insert 20,40 --expect-layer 0
+
       - name: encode a real MP4 and measure loudness
         run: |
           cargo test -p atlas-media-core --lib

@@ -127,7 +127,8 @@ faces, and the error discipline is real. Neither is the problem.
 | Multi-body parts | **Absent**: a second `new_body` is refused by design | `cad-document` |
 | Assemblies, mates, interference | **Absent** | — |
 | A drawing you can mark up and hand over | **Present for one plan view** (2026-10-30): a 2D editor (line/circle/polyline/point/dimension/text) with layers and undo, DXF R12 out and in, and a **PDF sheet** on A4–A0/Letter with a frame, title block, scale and overall dimensions | `crates/cad-drafting/src/{sheet,pdf}.rs`, `t-platform-editor-20261030`. No snapping, projected/section views, sheet sets or batch plot |
-| GD&T, BOM, balloons, projected/section views | **Absent** | one plan view per sheet is all a plot contains |
+| GD&T feature control frames | **Partial** | `EntityKind::ToleranceFrame` carries characteristic, zone and datums, exports a DXF `TOLERANCE` entity (ezdxf-verified in CI) and plots on the sheet; no drawing-panel UI, surface-finish/weld symbols or datum feature symbols |
+| BOM, balloons, projected/section views | **Absent** | one plan view per sheet is all a plot contains |
 | Mass properties from exact geometry | **Absent** (mesh volume only) | `Capability::MassProperties` unimplemented |
 | Large-model performance (10k+ faces) | **Unmeasured**; no tessellation resource budget | `docs/security-review.md` §3 |
 | Crash safety / recovery | **Delivered this cycle** for unsaved edits and unreadable files | §5 |

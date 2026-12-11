@@ -1,6 +1,6 @@
 # AtlasCAD Competitive Program
 
-**As of:** 2026-12-10. **Commit:** `50aa04b` plus the local-identity change (M1 planar AP242, M8 media, M6 local auth shipped).
+**As of:** 2026-12-11. **Commit:** `447081a` plus the local GD&T change (M1 planar AP242, M8 media, M6 local auth, M3 mate solver and M4 feature control frames shipped).
 
 This document turns the December 2026 competitor research into a sequenced program. It is written
 against what this repository verifies, not against marketing pages: the authoritative lists are
@@ -20,14 +20,14 @@ a plausible payload is not done.
 |---|---|---|
 | Modelling | Parametric feature tree, sketch profiles, extrude/join/cut/revolve, multi-body, mass properties, patterns, drawing editor, DXF/PDF | 3D fillet/chamfer/shell/sweep/loft, analytic STEP surfaces, direct modelling |
 | Assemblies | Bill of materials, interference checks, clearance reports, **mate solver (concentric/coincident/distance, parent/child tree, residual-verified CLI)** | Assembly document and component poses, angle/tangent mates, DOF reporting, motion, exploded views, assembly drawings |
-| Documentation | Plan drawing, dimensions, DXF/PDF export, GD&T data model only if present in the drawing document | GD&T annotation UI and semantic export, weld/finish symbols, revision tables |
+| Documentation | Plan drawing, dimensions, DXF/PDF export, **semantic feature control frames** (characteristic + zone + datums) written as real DXF `TOLERANCE` entities and re-read by ezdxf | GD&T annotation UI, surface-finish/weld symbols, revision tables |
 | Exchange | STEP AP214 faceted export/import, **AP242 analytic export for planar bodies** (OCCT-verified: 6 faces, 1000.000000 mm³ for a cube), STL, 3MF, glTF 2.0, Unity package | AP242 for revolved/B-spline bodies, IGES, Parasolid/ACIS import |
 | Simulation | Linear static, modal, steady-state thermal, 27 analytical domains, real CalculiX/gmsh/ngspice adapters with honest refusal | Nonlinear, buckling FEA, CFD, 5-axis machine simulation |
 | CAM | 2.5D/3-axis toolpaths, feeds/speeds, tool wear, postprocessors, 5-axis kinematic output | 5-axis simultaneous collision-checked toolpaths, turning, nesting |
 | Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
 | Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO; **24-frame 320×240 H.264 render of the document mesh, ffprobe-verified, with measured EBU R128 loudness and an MP4 download** | Decode, ProRes/AV1, GPU encode |
 
-Verified evidence at this commit: 1,103 workspace tests in 122 suites, 64/64 studio HTTP tests, an independently recomputed assembly-mate solution,
+Verified evidence at this commit: 1,111 workspace tests in 123 suites, 64/64 studio HTTP tests, an independently recomputed assembly-mate solution,
 1,579 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
 analytic STEP writer (6 faces, 1000.000000 mm³), an ffprobe-verified 24-frame H.264 render with
 measured EBU R128 loudness, clippy `-D warnings`, fmt clean.
@@ -129,19 +129,37 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 - Competitor bar: Onshape assemblies with configurations and center-of-mass tracking; SOLIDWORKS
   large-assembly performance. We start with correctness, then measure solve time on 1,000 instances.
 
-### M4 — Documentation semantics
+### M4 — Documentation semantics — *feature control frames shipped*
 
 **Outcome:** drawings carry machine-readable GD&T, not only lines.
 
-- Scope: feature control frames, datum identifiers, surface finish and weld symbols in the drawing
-  document; DXF export as `DIMENSION`/`TOLERANCE` entities; PDF with vector text.
-- Interface: `drawing.annotation.add`, `drawing.export.dxf` with `semantic: true`.
-- Acceptance:
-  - A drawing with a flatness callout exports DXF containing a `TOLERANCE` entity whose text
-    round-trips through a DXF parser and matches the document.
-  - Deleting the referenced view removes or flags the annotation; no orphan callouts.
+- **Shipped this cycle:** `EntityKind::ToleranceFrame` stores the characteristic (all fourteen ISO
+  1101 / ASME Y14.5 characteristics), the tolerance zone and up to three datum references as
+  separate fields — not as text a caller could type into any annotation. `Draft::to_dxf` writes a
+  real DXF `TOLERANCE` entity whose content is a canonical string (`FLATNESS 0.05 A B`), and
+  `from_dxf` parses that string back into the same fields. The sheet plots the frame as a boxed
+  strip with its own text, so the PDF and the DXF show the same callout.
+  `scripts/check-dxf-gdt.py` re-reads the exported file with **ezdxf** in the CI `external-tools`
+  job, audits it, and re-derives the characteristic, zone, datum order, insertion point and layer
+  with its own tokeniser — the writer is never its own witness. `cargo run -p cad-drafting --example
+  gdt_fixture` is the producer. Eight workspace tests cover the round trip, the sheet, JSON
+  persistence, refuse-bad-input and the referential rule below.
+- **Referential integrity:** a frame may be anchored to the entity it controls (`anchored_to`), and
+  `Draft::remove_entity` removes an anchored frame in the same undo step. `dangling_tolerance_frames()`
+  reports any frame left pointing at nothing by a hand-edited file. This is the acceptance rule —
+  no orphan callouts — expressed against drawing entities, because the document has no separate
+  “view” object yet.
+- **Still absent:** a drawing-panel UI for placing frames, surface-finish and weld symbols, datum
+  feature symbols as first-class entities, revision tables, and the `drawing.annotation.add` /
+  `semantic: true` command surface (the existing `drawing.dxf.export` and `/api/export/dxf` emit the
+  frames because they serialise the same document).
+- Interface: `EntityKind::ToleranceFrame`, `Draft::to_dxf`/`from_dxf`, `/api/draft/entity`, and the
+  `gdt_fixture` example that CI reads with ezdxf.
+- Acceptance met: the flatness callout exports a `TOLERANCE` entity that ezdxf reads with the same
+  characteristic, zone and datum order. Acceptance still to meet: the UI surface and the other
+  symbol families.
 - Competitor bar: SOLIDWORKS FD04 AI attaches GD&T to preselected annotations; that presupposes a
-  semantic model we must build first.
+  semantic model we must build first. The semantic model now exists for feature control frames.
 
 ### M5 — Manufacturing reach
 
@@ -213,7 +231,7 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 | 1 | M1 analytic STEP | — | **box shipped**; cylinder waits on exact circular edges |
 | 2 | M2 3D features | M1 (validation via exchange) | fillet on box passes volume test |
 | 3 | M3 assemblies | M2 (component solids) | **solver + independent residual check shipped**; document/UI and clash re-runs remain |
-| 4 | M4 documentation | M3 (assembly views) | GD&T data model lands |
+| 4 | M4 documentation | M3 (assembly views) | **feature control frames + ezdxf-verified DXF `TOLERANCE` shipped**; UI, finish/weld symbols and revision tables remain |
 | 5 | M5 5-axis CAM | M3 (fixtures) | collision validator covers holder |
 | 6 | M6 identity | — (parallel) | **local password auth shipped**; SSO and revisions remain |
 | 7 | M7 performance | M2, M3 | benchmarks exist to regress |

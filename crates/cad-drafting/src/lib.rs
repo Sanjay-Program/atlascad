@@ -20,11 +20,15 @@
 //!    written as its segments because R12 predates `LWPOLYLINE`; that is a stated reduction, not a
 //!    loss of geometry.
 //!
+//! 6. **Semantic GD&T**: a feature control frame ([`EntityKind::ToleranceFrame`]) stores its
+//!    characteristic, tolerance zone and datum references as fields, and the DXF writer emits it as
+//!    a real `TOLERANCE` entity that the reader parses back. A frame can be anchored to the entity
+//!    it controls, and removing that entity removes the frame.
+//!
 //! # What is not here, and is not claimed
 //!
-//! Dimensions, text, hatch, blocks, Xrefs, layouts/sheets, PDF plotting, line types beyond
-//! `CONTINUOUS`, DXF **input**, DWG, and any interactive editor. Those are the next slices; none is
-//! advertised by this crate.
+//! Hatch, Xrefs, layouts, surface-finish and weld symbols, revision tables, DWG, and any
+//! interactive editor. Those are other slices; none is advertised by this crate.
 //!
 //! # Units
 //!
@@ -82,6 +86,80 @@ pub const MAX_LAYER_NAME_CHARS: usize = 255;
 
 /// Layer name every new drawing starts with. `0` is the conventional default in DXF.
 pub const DEFAULT_LAYER: &str = "0";
+
+/// Cap height a feature control frame returns with after a DXF round trip.
+///
+/// DXF's `TOLERANCE` entity carries content, an insertion point and an X axis — no text height
+/// group. The height is therefore document data that the exchange format cannot represent, and the
+/// reader restores this stated default rather than inventing a size.
+pub const DEFAULT_TOLERANCE_HEIGHT: f64 = 3.5;
+
+/// Most datum references a feature control frame may carry, in reading order.
+pub const MAX_DATUMS: usize = 3;
+
+/// The geometric characteristic of a feature control frame, named as ISO 1101 / ASME Y14.5 name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GeometricCharacteristic {
+    Straightness,
+    Flatness,
+    Circularity,
+    Cylindricity,
+    ProfileOfALine,
+    ProfileOfASurface,
+    Angularity,
+    Perpendicularity,
+    Parallelism,
+    Position,
+    Concentricity,
+    Symmetry,
+    CircularRunout,
+    TotalRunout,
+}
+
+impl GeometricCharacteristic {
+    /// Uppercase token used in the DXF `TOLERANCE` content string.
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Straightness => "STRAIGHTNESS",
+            Self::Flatness => "FLATNESS",
+            Self::Circularity => "CIRCULARITY",
+            Self::Cylindricity => "CYLINDRICITY",
+            Self::ProfileOfALine => "PROFILE_OF_A_LINE",
+            Self::ProfileOfASurface => "PROFILE_OF_A_SURFACE",
+            Self::Angularity => "ANGULARITY",
+            Self::Perpendicularity => "PERPENDICULARITY",
+            Self::Parallelism => "PARALLELISM",
+            Self::Position => "POSITION",
+            Self::Concentricity => "CONCENTRICITY",
+            Self::Symmetry => "SYMMETRY",
+            Self::CircularRunout => "CIRCULAR_RUNOUT",
+            Self::TotalRunout => "TOTAL_RUNOUT",
+        }
+    }
+
+    /// Parse the token written by [`Self::token`], case-insensitively.
+    pub fn from_token(token: &str) -> Option<Self> {
+        let token = token.trim().to_ascii_uppercase();
+        let all = [
+            Self::Straightness,
+            Self::Flatness,
+            Self::Circularity,
+            Self::Cylindricity,
+            Self::ProfileOfALine,
+            Self::ProfileOfASurface,
+            Self::Angularity,
+            Self::Perpendicularity,
+            Self::Parallelism,
+            Self::Position,
+            Self::Concentricity,
+            Self::Symmetry,
+            Self::CircularRunout,
+            Self::TotalRunout,
+        ];
+        all.into_iter().find(|item| item.token() == token)
+    }
+}
 
 /// Errors a drafting operation can produce.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -251,6 +329,70 @@ pub enum EntityKind {
         scale: [f64; 2],
         rotation_degrees: f64,
     },
+    /// A geometric tolerance: the feature control frame that says what a feature must satisfy.
+    ///
+    /// This is a **semantic** annotation, not a picture of one: the characteristic, the tolerance
+    /// zone and the datum references are separate fields, so the frame can be exported as a DXF
+    /// `TOLERANCE` entity and read back by a foreign program instead of arriving as loose lines.
+    ///
+    /// `anchored_to` names the drawing entity this frame controls. Removing that entity removes the
+    /// frame in the same undo step, so a sheet never carries a callout pointing at nothing.
+    ToleranceFrame {
+        characteristic: GeometricCharacteristic,
+        /// Tolerance zone size in document units, always positive.
+        tolerance_mm: f64,
+        /// Datum references in reading order, e.g. `["A", "B"]`.
+        #[serde(default)]
+        datums: Vec<String>,
+        /// Bottom-left corner of the frame.
+        at: [f64; 2],
+        /// Cap height of the frame text, in document units.
+        height: f64,
+        /// The entity this frame controls, when the caller attached it to one.
+        #[serde(default)]
+        anchored_to: Option<EntityId>,
+    },
+}
+
+impl EntityKind {
+    /// The canonical DXF `TOLERANCE` content string for a feature control frame.
+    ///
+    /// DXF draws geometric symbols through the `gdt.shx` font's escape codes. No reader without
+    /// that font shows them, and a wrong escape renders as an unrelated symbol, so the
+    /// characteristic is **spelled** (`FLATNESS 0.05 A B`) instead of drawn as a possibly-wrong
+    /// glyph. The string is canonical: [`Self::parse_tolerance_content`] reads it back exactly.
+    pub fn tolerance_content(
+        characteristic: GeometricCharacteristic,
+        tolerance_mm: f64,
+        datums: &[String],
+    ) -> String {
+        let mut text = format!("{} {}", characteristic.token(), number(tolerance_mm));
+        for datum in datums {
+            text.push(' ');
+            text.push_str(datum);
+        }
+        text
+    }
+
+    /// Read a content string written by [`Self::tolerance_content`].
+    ///
+    /// Returns the characteristic, the positive zone size and the datum references in order. A
+    /// string that is not a frame is `None` rather than a guess.
+    pub fn parse_tolerance_content(
+        content: &str,
+    ) -> Option<(GeometricCharacteristic, f64, Vec<String>)> {
+        let mut words = content.split_whitespace();
+        let characteristic = GeometricCharacteristic::from_token(words.next()?)?;
+        let tolerance_mm: f64 = words.next()?.parse().ok()?;
+        if !tolerance_mm.is_finite() || tolerance_mm <= 0.0 {
+            return None;
+        }
+        let datums: Vec<String> = words.map(ToString::to_string).collect();
+        if datums.len() > MAX_DATUMS {
+            return None;
+        }
+        Some((characteristic, tolerance_mm, datums))
+    }
 }
 
 impl EntityKind {
@@ -269,6 +411,7 @@ impl EntityKind {
             EntityKind::Ellipse { .. } => "ellipse",
             EntityKind::Spline { .. } => "spline",
             EntityKind::Insert { .. } => "insert",
+            EntityKind::ToleranceFrame { .. } => "tolerance_frame",
         }
     }
 
@@ -488,6 +631,53 @@ impl EntityKind {
                     return Err(DraftError::Invalid(
                         "a block name must be between 1 and 64 characters".into(),
                     ));
+                }
+                Ok(())
+            }
+            EntityKind::ToleranceFrame {
+                tolerance_mm,
+                datums,
+                at,
+                height,
+                ..
+            } => {
+                validate_point(at)?;
+                if !height.is_finite() || *height <= 0.0 {
+                    return Err(DraftError::Invalid(
+                        "a feature control frame needs a finite positive text height".into(),
+                    ));
+                }
+                if !tolerance_mm.is_finite() || *tolerance_mm <= 0.0 {
+                    return Err(DraftError::Invalid(
+                        "a feature control frame needs a finite positive tolerance zone".into(),
+                    ));
+                }
+                if datums.len() > MAX_DATUMS {
+                    return Err(DraftError::Invalid(format!(
+                        "a feature control frame accepts at most {MAX_DATUMS} datum references, got {}",
+                        datums.len()
+                    )));
+                }
+                for (index, datum) in datums.iter().enumerate() {
+                    let trimmed = datum.trim();
+                    if trimmed.is_empty() || trimmed.len() > 8 {
+                        return Err(DraftError::Invalid(format!(
+                            "datum reference {index} must be between 1 and 8 characters"
+                        )));
+                    }
+                    if trimmed.contains(char::is_whitespace) {
+                        return Err(DraftError::Invalid(format!(
+                            "datum reference `{datum}` must not contain whitespace"
+                        )));
+                    }
+                    if datums[..index]
+                        .iter()
+                        .any(|earlier| earlier.eq_ignore_ascii_case(trimmed))
+                    {
+                        return Err(DraftError::Invalid(format!(
+                            "datum reference `{datum}` is repeated"
+                        )));
+                    }
                 }
                 Ok(())
             }
@@ -1091,7 +1281,37 @@ impl Draft {
         }
         self.push_undo();
         self.entities.remove(position);
+        // A feature control frame that controls this entity is removed with it, in the same undo
+        // step: a sheet must never carry a callout pointing at geometry that is no longer there.
+        self.entities.retain(|candidate| {
+            !matches!(
+                &candidate.kind,
+                EntityKind::ToleranceFrame {
+                    anchored_to: Some(anchor),
+                    ..
+                } if *anchor == id
+            )
+        });
         Ok(())
+    }
+
+    /// Entities whose feature control frame points at something that is no longer in the drawing.
+    ///
+    /// The document prevents this by removing attached frames with their target, so an empty list
+    /// is the expected result. Loading a hand-edited JSON file can still produce a dangling frame,
+    /// and a caller that wants to warn rather than refuse asks this.
+    pub fn dangling_tolerance_frames(&self) -> Vec<EntityId> {
+        self.entities
+            .iter()
+            .filter(|entity| match &entity.kind {
+                EntityKind::ToleranceFrame {
+                    anchored_to: Some(anchor),
+                    ..
+                } => self.entity(*anchor).is_none(),
+                _ => false,
+            })
+            .map(|entity| entity.id)
+            .collect()
     }
 
     /// Lookup an entity by id.
@@ -1912,6 +2132,7 @@ impl Draft {
                         }
                         EntityKind::RadialDimension { target, .. } => *target,
                         EntityKind::Insert { position, .. } => *position,
+                        EntityKind::ToleranceFrame { at, .. } => *at,
                         EntityKind::Spline { points, .. } => {
                             let sx: f64 = points.iter().map(|p| p[0]).sum();
                             let sy: f64 = points.iter().map(|p| p[1]).sum();
@@ -2982,6 +3203,22 @@ fn entity_bounds(kind: &EntityKind) -> Bounds {
             bounds.unwrap_or([0.0, 0.0, 0.0, 0.0])
         }
         EntityKind::Insert { position, .. } => [position[0], position[1], position[0], position[1]],
+        EntityKind::ToleranceFrame {
+            characteristic,
+            datums,
+            at,
+            height,
+            ..
+        } => {
+            // A frame is not measured geometry, but its extents must include it or the exported
+            // `$EXTMIN`/`$EXTMAX` would cut the callout off the sheet. The width is estimated from
+            // the characters in the content at 0.62 em, which is generous rather than optimistic.
+            let characters = characteristic.token().len()
+                + datums.iter().map(|datum| datum.len() + 1).sum::<usize>()
+                + 8;
+            let width = height * 0.62 * characters as f64;
+            [at[0], at[1], at[0] + width, at[1] + height]
+        }
     }
 }
 
@@ -3034,7 +3271,8 @@ fn entity_length(kind: &EntityKind) -> f64 {
         EntityKind::Text { .. }
         | EntityKind::Dimension { .. }
         | EntityKind::RadialDimension { .. }
-        | EntityKind::Insert { .. } => 0.0,
+        | EntityKind::Insert { .. }
+        | EntityKind::ToleranceFrame { .. } => 0.0,
     }
 }
 
@@ -3721,6 +3959,24 @@ pub fn transform_block_entity(
                 rotation_degrees: new_rot,
             }
         }
+        EntityKind::ToleranceFrame {
+            characteristic,
+            tolerance_mm,
+            datums,
+            at,
+            height,
+            anchored_to,
+        } => {
+            let avg_scale = (scale[0].abs() + scale[1].abs()) * 0.5;
+            EntityKind::ToleranceFrame {
+                characteristic: *characteristic,
+                tolerance_mm: *tolerance_mm,
+                datums: datums.clone(),
+                at: transform_pt(*at),
+                height: height * avg_scale,
+                anchored_to: *anchored_to,
+            }
+        }
     }
 }
 
@@ -3878,6 +4134,28 @@ fn write_entity_kind(out: &mut String, layer: &str, kind: &EntityKind) {
             pair(out, 41, &number(scale[0]));
             pair(out, 42, &number(scale[1]));
             pair(out, 50, &number(*rotation_degrees));
+        }
+        EntityKind::ToleranceFrame {
+            characteristic,
+            tolerance_mm,
+            datums,
+            at,
+            ..
+        } => {
+            pair(out, 0, "TOLERANCE");
+            pair(out, 8, layer);
+            point(out, 10, *at);
+            pair(
+                out,
+                1,
+                &EntityKind::tolerance_content(*characteristic, *tolerance_mm, datums),
+            );
+            // The X axis of the frame runs along +X in the drawing; a switched pair here would
+            // mirror the frame in a foreign reader.
+            pair(out, 11, "1.0");
+            pair(out, 21, "0.0");
+            pair(out, 31, "0.0");
+            pair(out, 3, "STANDARD");
         }
     }
 }

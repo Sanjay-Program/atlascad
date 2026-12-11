@@ -392,6 +392,23 @@ impl Sheet {
                     scale,
                     &to_paper,
                 ),
+                EntityKind::ToleranceFrame {
+                    characteristic,
+                    tolerance_mm,
+                    datums,
+                    at,
+                    height,
+                    ..
+                } => feature_control_frame(
+                    &mut plot,
+                    *characteristic,
+                    *tolerance_mm,
+                    datums,
+                    *at,
+                    *height,
+                    scale,
+                    &to_paper,
+                ),
                 EntityKind::Insert {
                     block_name,
                     position,
@@ -736,12 +753,58 @@ where
                 dash_pattern: Vec::new(),
             })
         }
-        // Text, dimensions and inserts carry their own primitives or nested geometry.
+        // Text, dimensions, frames and inserts carry their own primitives or nested geometry.
         EntityKind::Text { .. }
         | EntityKind::Dimension { .. }
         | EntityKind::RadialDimension { .. }
-        | EntityKind::Insert { .. } => None,
+        | EntityKind::Insert { .. }
+        | EntityKind::ToleranceFrame { .. } => None,
     }
+}
+
+/// One feature control frame in paper space: a boxed, divided text strip.
+///
+/// The frame is drawn as a rectangle around its content with a divider between the characteristic
+/// and the tolerance zone, which is how a frame reads on paper. The content text is the same
+/// canonical string the DXF exchange writes, so the sheet and the exchange agree by construction.
+#[allow(clippy::too_many_arguments)]
+fn feature_control_frame<F>(
+    plot: &mut Plot,
+    characteristic: crate::GeometricCharacteristic,
+    tolerance_mm: f64,
+    datums: &[String],
+    at: [f64; 2],
+    height: f64,
+    scale: f64,
+    to_paper: &F,
+) where
+    F: Fn([f64; 2]) -> [f64; 2],
+{
+    let content = crate::EntityKind::tolerance_content(characteristic, tolerance_mm, datums);
+    // A frame is a text strip: 1.6 times the cap height tall and wide enough for its characters at
+    // 0.62 em, which is the same estimate the entity's extents use.
+    let box_height = height * 1.6;
+    #[allow(clippy::cast_precision_loss)]
+    let box_width = height * 0.62 * (content.chars().count() as f64 + 1.0);
+    let corners = [
+        at,
+        [at[0] + box_width, at[1]],
+        [at[0] + box_width, at[1] + box_height],
+        [at[0], at[1] + box_height],
+    ];
+    plot.lines.push(PlotLine {
+        points: corners.iter().map(|point| to_paper(*point)).collect(),
+        width_mm: 0.25,
+        closed: true,
+        dash_pattern: Vec::new(),
+    });
+    plot.texts.push(PlotText {
+        at: to_paper([at[0] + height * 0.25, at[1] + height * 0.4]),
+        height_mm: (height / scale).max(1.2),
+        value: content,
+        align: TextAlign::Left,
+        bold: false,
+    });
 }
 
 /// Segments for a full circle of `radius` at a 0.05 mm chord tolerance, bounded for sanity.
