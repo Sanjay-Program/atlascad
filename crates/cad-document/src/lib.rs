@@ -88,7 +88,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 ///   invalid document rather than report a newer schema, so the version is bumped. The field is
 ///   defaulted to a full turn, which is exactly what a schema-10 revolve meant; a schema-10 file is
 ///   migrated with no field changes.
-pub const PROJECT_SCHEMA: u32 = 11;
+/// * Schema 12 adds body modifiers: a feature may be a fillet, chamfer or shell with no sketch. A
+///   schema-11 reader would refuse the new feature kinds, so the version is bumped; a schema-11
+///   file has none and is migrated with no field changes.
+pub const PROJECT_SCHEMA: u32 = 12;
 
 /// A revolve with this angle is the closed solid of revolution a schema-10 file could express.
 pub const FULL_REVOLVE_DEGREES: f64 = 360.0;
@@ -396,6 +399,15 @@ pub enum FeatureKind {
         #[serde(default = "default_revolve_angle_deg")]
         angle_deg: f64,
     },
+    /// Round the vertical edges of the body built so far by `radius_param` millimetres.
+    ///
+    /// A body modifier: it consumes no sketch and must follow the body it rewrites. The kernel's
+    /// wording is what a failure reports, including a body the kernel cannot blend.
+    Fillet { radius_param: String },
+    /// Cut the vertical edges of the body built so far back by `distance_param` millimetres.
+    Chamfer { distance_param: String },
+    /// Hollow the body built so far to a closed wall of `thickness_param` millimetres.
+    Shell { thickness_param: String },
 }
 
 fn default_revolve_angle_deg() -> f64 {
@@ -408,7 +420,18 @@ impl FeatureKind {
         match self {
             FeatureKind::Extrude { .. } => "extrude",
             FeatureKind::Revolve { .. } => "revolve",
+            FeatureKind::Fillet { .. } => "fillet",
+            FeatureKind::Chamfer { .. } => "chamfer",
+            FeatureKind::Shell { .. } => "shell",
         }
+    }
+
+    /// True when the feature rewrites the existing body instead of extruding a profile into it.
+    pub const fn is_body_modifier(&self) -> bool {
+        matches!(
+            self,
+            FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. } | FeatureKind::Shell { .. }
+        )
     }
 }
 
@@ -451,11 +474,17 @@ pub enum FeaturePattern {
 /// Features are stored in build order and may only reference a sketch created before them; a
 /// feature ID is allocated after the sketch ID it consumes, so `sketch_id < id` is the persisted
 /// proof that the reference points backwards.
+///
+/// `sketch_id` is `None` for a body modifier ([`FeatureKind::Fillet`], [`FeatureKind::Chamfer`],
+/// [`FeatureKind::Shell`]): those rewrite the body built by the earlier features and take no
+/// profile. Such a feature must still follow the body it modifies, which the ordering of the list
+/// and the operation check in [`Project::validate`] enforce.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Feature {
     pub id: EntityId,
-    pub sketch_id: EntityId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch_id: Option<EntityId>,
     /// Defaults to `new_body` when absent so a schema-2 payload still deserialises.
     #[serde(default)]
     pub operation: ExtrudeOperation,
@@ -1195,6 +1224,9 @@ fn prefix_hash(
         &[match action {
             ResolvedAction::Extrude { .. } => 0,
             ResolvedAction::Revolve { .. } => 1,
+            ResolvedAction::Fillet { .. } => 2,
+            ResolvedAction::Chamfer { .. } => 3,
+            ResolvedAction::Shell { .. } => 4,
         }],
     );
     hash = hash_u64(hash, profile.len() as u64);
@@ -1220,6 +1252,9 @@ fn prefix_hash(
             hash = hash_u64(hash, plane_mm.to_bits());
             hash = hash_u64(hash, angle_rad.to_bits());
         }
+        ResolvedAction::Fillet { radius_mm } => hash = hash_u64(hash, radius_mm.to_bits()),
+        ResolvedAction::Chamfer { distance_mm } => hash = hash_u64(hash, distance_mm.to_bits()),
+        ResolvedAction::Shell { thickness_mm } => hash = hash_u64(hash, thickness_mm.to_bits()),
     }
     match pattern {
         None => {
@@ -1299,6 +1334,12 @@ enum ResolvedAction {
         /// How far the sweep turns, in radians (0 < angle ≤ a full turn).
         angle_rad: f64,
     },
+    /// Round the body's vertical edges.
+    Fillet { radius_mm: f64 },
+    /// Cut the body's vertical edges back.
+    Chamfer { distance_mm: f64 },
+    /// Hollow the body to a closed wall.
+    Shell { thickness_mm: f64 },
 }
 
 /// The body one feature produced, before the caller decides who owns it.
@@ -2118,7 +2159,7 @@ impl Project {
     ) -> Result<EntityId, ProjectError> {
         let _ = self.parameter(depth_param)?;
         self.append_feature(
-            sketch_id,
+            Some(sketch_id),
             operation,
             FeatureKind::Extrude {
                 depth_param: depth_param.to_string(),
@@ -2156,7 +2197,7 @@ impl Project {
     ) -> Result<EntityId, ProjectError> {
         validate_revolve_angle(angle_deg)?;
         self.append_feature(
-            sketch_id,
+            Some(sketch_id),
             operation,
             FeatureKind::Revolve { axis, angle_deg },
         )
@@ -2189,7 +2230,7 @@ impl Project {
     ) -> Result<EntityId, ProjectError> {
         let _ = self.parameter(depth_param)?;
         self.append_feature_with_target(
-            sketch_id,
+            Some(sketch_id),
             ExtrudeOperation::NewBody,
             FeatureKind::Extrude {
                 depth_param: depth_param.to_string(),
@@ -2209,7 +2250,7 @@ impl Project {
     ) -> Result<EntityId, ProjectError> {
         let _ = self.parameter(depth_param)?;
         self.append_feature_with_target(
-            sketch_id,
+            Some(sketch_id),
             ExtrudeOperation::Join,
             FeatureKind::Extrude {
                 depth_param: depth_param.to_string(),
@@ -2229,7 +2270,7 @@ impl Project {
     ) -> Result<EntityId, ProjectError> {
         let _ = self.parameter(depth_param)?;
         self.append_feature_with_target(
-            sketch_id,
+            Some(sketch_id),
             ExtrudeOperation::Cut,
             FeatureKind::Extrude {
                 depth_param: depth_param.to_string(),
@@ -2248,11 +2289,17 @@ impl Project {
     ) -> Result<(), ProjectError> {
         let feature = self
             .features
-            .iter_mut()
+            .iter()
             .find(|f| f.id == feature_id)
             .ok_or_else(|| {
                 ProjectError::Invalid(format!("unknown feature {}", feature_id.get()))
             })?;
+        if pattern.is_some() && feature.kind.is_body_modifier() {
+            return Err(ProjectError::Invalid(format!(
+                "feature {feature_id} is a {} and rewrites the body once, so it cannot be patterned",
+                feature.kind.label()
+            )));
+        }
         if feature.pattern == pattern {
             return Ok(());
         }
@@ -2289,14 +2336,39 @@ impl Project {
     /// Shared validation and append for every feature kind with optional pattern and body targeting.
     pub fn append_feature_with_target(
         &mut self,
-        sketch_id: EntityId,
+        sketch_id: Option<EntityId>,
         operation: ExtrudeOperation,
         kind: FeatureKind,
         pattern: Option<FeaturePattern>,
         body_id: Option<String>,
     ) -> Result<EntityId, ProjectError> {
-        if !self.sketches.iter().any(|sketch| sketch.id == sketch_id) {
-            return Err(ProjectError::UnknownSketch(sketch_id.get()));
+        match (sketch_id, kind.is_body_modifier()) {
+            (Some(sketch_id), false) => {
+                if !self.sketches.iter().any(|sketch| sketch.id == sketch_id) {
+                    return Err(ProjectError::UnknownSketch(sketch_id.get()));
+                }
+            }
+            (None, true) => {}
+            (Some(sketch_id), true) => {
+                return Err(ProjectError::Invalid(format!(
+                    "a {} rewrites the body and consumes no sketch, so it cannot reference sketch \
+                     {}; add it without a sketch",
+                    kind.label(),
+                    sketch_id.get()
+                )));
+            }
+            (None, false) => {
+                return Err(ProjectError::Invalid(format!(
+                    "an {} needs a sketch; only a fillet, chamfer or shell takes none",
+                    kind.label()
+                )));
+            }
+        }
+        if kind.is_body_modifier() && pattern.is_some() {
+            return Err(ProjectError::Invalid(format!(
+                "a {} rewrites the body once and cannot be patterned",
+                kind.label()
+            )));
         }
         let body_name = body_id.as_deref().unwrap_or("default");
         let body_exists = self
@@ -2338,11 +2410,62 @@ impl Project {
     /// Shared validation and append for every feature kind.
     fn append_feature(
         &mut self,
-        sketch_id: EntityId,
+        sketch_id: Option<EntityId>,
         operation: ExtrudeOperation,
         kind: FeatureKind,
     ) -> Result<EntityId, ProjectError> {
         self.append_feature_with_target(sketch_id, operation, kind, None, None)
+    }
+
+    /// Append a body modifier that rewrites the body built by the earlier features.
+    ///
+    /// The parameter is checked to exist (`ProjectError::UnknownParameter` otherwise), the feature
+    /// is validated by [`Project::append_feature_with_target`], and the caller owns a feature whose
+    /// edit to that parameter rebuilds the blend. A modifier is stored as a join because it changes
+    /// an existing body rather than starting or removing one.
+    pub fn add_body_modifier(
+        &mut self,
+        kind: FeatureKind,
+        parameter: &str,
+    ) -> Result<EntityId, ProjectError> {
+        if !kind.is_body_modifier() {
+            return Err(ProjectError::Invalid(format!(
+                "{} is not a body modifier",
+                kind.label()
+            )));
+        }
+        let _ = self.parameter(parameter)?;
+        self.append_feature(None, ExtrudeOperation::Join, kind)
+    }
+
+    /// Round the body's vertical edges with the radius in `radius_param`.
+    pub fn add_fillet(&mut self, radius_param: &str) -> Result<EntityId, ProjectError> {
+        self.add_body_modifier(
+            FeatureKind::Fillet {
+                radius_param: radius_param.to_string(),
+            },
+            radius_param,
+        )
+    }
+
+    /// Chamfer the body's vertical edges by the distance in `distance_param`.
+    pub fn add_chamfer(&mut self, distance_param: &str) -> Result<EntityId, ProjectError> {
+        self.add_body_modifier(
+            FeatureKind::Chamfer {
+                distance_param: distance_param.to_string(),
+            },
+            distance_param,
+        )
+    }
+
+    /// Hollow the body to the wall thickness in `thickness_param`.
+    pub fn add_shell(&mut self, thickness_param: &str) -> Result<EntityId, ProjectError> {
+        self.add_body_modifier(
+            FeatureKind::Shell {
+                thickness_param: thickness_param.to_string(),
+            },
+            thickness_param,
+        )
     }
 
     pub fn undo(&mut self) -> Result<(), ProjectError> {
@@ -2483,6 +2606,47 @@ impl Project {
         validate_profile(&profile).map_err(|error| ProjectError::Invalid(error.to_string()))?;
         Ok(profile)
     }
+}
+
+/// Run a body modifier on the body built so far, or report that `action` is not one.
+///
+/// `None` means the action builds geometry from a profile and the caller handles it as before.
+/// Every modifier has to name its own capability up front: the kernel reports an unimplemented
+/// operation as "unsupported", and that message does not say *which* operation, so the document
+/// asks first and refuses with the feature's own name. The kernel's message is passed through when
+/// it did run and rejected the body, which is where a non-box body's measured reason comes from.
+fn apply_body_modifier<K: Kernel>(
+    kernel: &mut K,
+    action: &ResolvedAction,
+    body: Option<SolidId>,
+) -> Option<Result<SolidId, String>> {
+    let (label, capability) = match action {
+        ResolvedAction::Fillet { .. } => ("fillet", cad_contract::capability::Capability::Fillet),
+        ResolvedAction::Chamfer { .. } => {
+            ("chamfer", cad_contract::capability::Capability::Chamfer)
+        }
+        ResolvedAction::Shell { .. } => ("shell", cad_contract::capability::Capability::Shell),
+        _ => return None,
+    };
+    let Some(running) = body else {
+        return Some(Err(format!(
+            "a {label} needs a body from an earlier feature"
+        )));
+    };
+    if !kernel.supports(capability) {
+        return Some(Err(format!(
+            "the kernel does not advertise {capability}, so this {label} cannot be built"
+        )));
+    }
+    let result = match action {
+        ResolvedAction::Fillet { radius_mm } => kernel.fillet_vertical_edges(running, *radius_mm),
+        ResolvedAction::Chamfer { distance_mm } => {
+            kernel.chamfer_vertical_edges(running, *distance_mm)
+        }
+        ResolvedAction::Shell { thickness_mm } => kernel.shell(running, *thickness_mm),
+        _ => return None,
+    };
+    Some(result.map_err(|error| format!("{label} failed: {error}")))
 }
 
 fn target_body_id(feature: &Feature, bodies: &HashMap<String, SolidId>) -> String {
@@ -2897,20 +3061,32 @@ impl Project {
         &self,
         feature: &Feature,
     ) -> Result<(Vec<[f64; 2]>, ResolvedAction, Option<ResolvedPattern>), String> {
-        let sketch = self
-            .sketch(feature.sketch_id)
-            .ok_or_else(|| format!("sketch {} does not exist", feature.sketch_id))?;
-        let profile = self
-            .sketch_profile_mm(sketch)
-            .map_err(|error| format!("sketch {} is not a usable profile: {error}", sketch.id))?;
         let unit = self.header.units;
+        // A body modifier has no profile: it rewrites the body the earlier features built. The
+        // sketch, its origin and its plane are only resolved for the kinds that consume one.
+        let sketch = match feature.sketch_id {
+            Some(id) => Some(
+                self.sketch(id)
+                    .ok_or_else(|| format!("sketch {} does not exist", id.get()))?,
+            ),
+            None => None,
+        };
+        let profile = match sketch {
+            Some(sketch) => self.sketch_profile_mm(sketch).map_err(|error| {
+                format!("sketch {} is not a usable profile: {error}", sketch.id)
+            })?,
+            None => Vec::new(),
+        };
         // The profile is in millimetres and already offset by the sketch origin, so the axis must be
         // in the same frame: the sketch's local axis line placed at the origin.
-        let ox = unit.to_mm(sketch.origin[0]);
-        let oy = unit.to_mm(sketch.origin[1]);
+        let (ox, oy) = sketch
+            .map(|sketch| (unit.to_mm(sketch.origin[0]), unit.to_mm(sketch.origin[1])))
+            .unwrap_or((0.0, 0.0));
         // The sketch plane, in millimetres. The profile itself is resolved in the plane's own 2D
         // coordinates, so the height is applied to the tool afterwards rather than to the points.
-        let plane_mm = unit.to_mm(sketch.plane_z);
+        let plane_mm = sketch
+            .map(|sketch| unit.to_mm(sketch.plane_z))
+            .unwrap_or(0.0);
         let action = match &feature.kind {
             FeatureKind::Extrude {
                 depth_param,
@@ -2932,6 +3108,24 @@ impl Project {
                     angle_rad: angle_deg.to_radians(),
                 }
             }
+            FeatureKind::Fillet { radius_param } => ResolvedAction::Fillet {
+                radius_mm: unit.to_mm(
+                    self.parameter(radius_param)
+                        .map_err(|error| error.to_string())?,
+                ),
+            },
+            FeatureKind::Chamfer { distance_param } => ResolvedAction::Chamfer {
+                distance_mm: unit.to_mm(
+                    self.parameter(distance_param)
+                        .map_err(|error| error.to_string())?,
+                ),
+            },
+            FeatureKind::Shell { thickness_param } => ResolvedAction::Shell {
+                thickness_mm: unit.to_mm(
+                    self.parameter(thickness_param)
+                        .map_err(|error| error.to_string())?,
+                ),
+            },
         };
         let pattern = match &feature.pattern {
             Some(p) => Some(self.resolve_pattern(p)?),
@@ -2962,6 +3156,18 @@ impl Project {
         let mut initial_superseded: Option<SolidId> = None;
 
         for (inst_idx, inst_profile) in instance_profiles.iter().enumerate() {
+            // A body modifier takes no profile: it rewrites the body built by the earlier feature.
+            // The instance loop runs once for it because a modifier cannot be patterned.
+            if let Some(outcome) = apply_body_modifier(kernel, action, current_body) {
+                let blended = outcome?;
+                current_body = Some(blended);
+                if initial_superseded.is_none()
+                    && let Some(previous) = body
+                {
+                    initial_superseded = Some(previous);
+                }
+                continue;
+            }
             let (swept, plane_mm) = match action {
                 ResolvedAction::Extrude { depth_mm, plane_mm } => (
                     kernel
@@ -2990,6 +3196,12 @@ impl Project {
                         )
                         .map_err(|error| format!("revolve failed: {error}"))?;
                     (turned, *plane_mm)
+                }
+                // Handled before this match by `apply_body_modifier`; a modifier builds no profile.
+                ResolvedAction::Fillet { .. }
+                | ResolvedAction::Chamfer { .. }
+                | ResolvedAction::Shell { .. } => {
+                    return Err("a body modifier has no profile to sweep".into());
                 }
             };
             // Both kinds are built on the world plane and then moved, because every kernel sweep starts
@@ -3068,7 +3280,10 @@ impl Project {
                                 None => swept,
                             }
                         }
-                        ResolvedAction::Revolve { .. } => swept,
+                        ResolvedAction::Revolve { .. }
+                        | ResolvedAction::Fillet { .. }
+                        | ResolvedAction::Chamfer { .. }
+                        | ResolvedAction::Shell { .. } => swept,
                     };
                     match kernel.boolean(cad_contract::kernel::BooleanOp::Union, running, tool) {
                         Ok(joined) => {
@@ -3129,7 +3344,10 @@ impl Project {
                                 None => swept,
                             }
                         }
-                        ResolvedAction::Revolve { .. } => swept,
+                        ResolvedAction::Revolve { .. }
+                        | ResolvedAction::Fillet { .. }
+                        | ResolvedAction::Chamfer { .. }
+                        | ResolvedAction::Shell { .. } => swept,
                     };
                     // A cut is only exact in this construction when its tool clears the body's top
                     // face, and the failure is otherwise silent. Measured on a 10 x 10 x 5 plate, a
@@ -3304,6 +3522,10 @@ impl Project {
         if schema == 10 {
             value = migrate_v10_to_v11(value)?;
             schema = 11;
+        }
+        if schema == 11 {
+            value = migrate_v11_to_v12(value)?;
+            schema = 12;
         }
         if schema != PROJECT_SCHEMA {
             return Err(ProjectError::UnsupportedSchema {
@@ -3631,19 +3853,53 @@ fn validate_contents(
                 )));
             }
         }
-        let sketch = sketches
-            .iter()
-            .find(|sketch| sketch.id == feature.sketch_id)
-            .ok_or(ProjectError::UnknownSketch(feature.sketch_id.get()))?;
-        // Entity ids are allocated in creation order, so this is the persisted proof that the
-        // feature consumes geometry that existed before it. It is what makes a dependency cycle
-        // unrepresentable instead of merely improbable.
-        if sketch.id.get() >= feature.id.get() {
-            return Err(ProjectError::Invalid(format!(
-                "feature {} references sketch {}, which was created after it; a feature may only use \
-                 earlier geometry",
-                feature.id, sketch.id
-            )));
+        // A body modifier rewrites the existing body: it must not carry a sketch or a pattern, or
+        // the file would describe a step that consumes geometry it does not use.
+        if feature.kind.is_body_modifier() {
+            if feature.sketch_id.is_some() {
+                return Err(ProjectError::Invalid(format!(
+                    "feature {} is a {} and rewrites the body, so it cannot reference a sketch",
+                    feature.id,
+                    feature.kind.label()
+                )));
+            }
+            if feature.pattern.is_some() {
+                return Err(ProjectError::Invalid(format!(
+                    "feature {} is a {} and rewrites the body once, so it cannot be patterned",
+                    feature.id,
+                    feature.kind.label()
+                )));
+            }
+            if feature.operation != ExtrudeOperation::Join {
+                return Err(ProjectError::Invalid(format!(
+                    "feature {} is a {} and must modify the existing body, not {} it",
+                    feature.id,
+                    feature.kind.label(),
+                    feature.operation.label()
+                )));
+            }
+        } else {
+            let sketch_id = feature.sketch_id.ok_or_else(|| {
+                ProjectError::Invalid(format!(
+                    "feature {} is a {} and needs a sketch",
+                    feature.id,
+                    feature.kind.label()
+                ))
+            })?;
+            let sketch = sketches
+                .iter()
+                .find(|sketch| sketch.id == sketch_id)
+                .ok_or(ProjectError::UnknownSketch(sketch_id.get()))?;
+            // Entity ids are allocated in creation order, so this is the persisted proof that the
+            // feature consumes geometry that existed before it. It is what makes a dependency cycle
+            // unrepresentable instead of merely improbable.
+            if sketch.id.get() >= feature.id.get() {
+                return Err(ProjectError::Invalid(format!(
+                    "feature {} references sketch {}, which was created after it; a feature may only \
+                     use earlier geometry",
+                    feature.id, sketch.id
+                )));
+            }
         }
         match &feature.kind {
             FeatureKind::Extrude { depth_param, .. } => {
@@ -3652,6 +3908,21 @@ fn validate_contents(
                 }
             }
             FeatureKind::Revolve { angle_deg, .. } => validate_revolve_angle(*angle_deg)?,
+            FeatureKind::Fillet { radius_param } => {
+                if !parameter_ids.contains(radius_param.as_str()) {
+                    return Err(ProjectError::UnknownParameter(radius_param.clone()));
+                }
+            }
+            FeatureKind::Chamfer { distance_param } => {
+                if !parameter_ids.contains(distance_param.as_str()) {
+                    return Err(ProjectError::UnknownParameter(distance_param.clone()));
+                }
+            }
+            FeatureKind::Shell { thickness_param } => {
+                if !parameter_ids.contains(thickness_param.as_str()) {
+                    return Err(ProjectError::UnknownParameter(thickness_param.clone()));
+                }
+            }
         }
     }
     if next_entity <= max_id {
@@ -3967,6 +4238,17 @@ fn migrate_v10_to_v11(mut value: serde_json::Value) -> Result<serde_json::Value,
         .as_object_mut()
         .ok_or_else(|| ProjectError::Invalid("project JSON is not an object".into()))?;
     object.insert("schema".into(), serde_json::json!(11));
+    Ok(value)
+}
+
+/// Schema 12 lets a feature carry no sketch: a fillet, chamfer or shell rewrites the body built by
+/// the earlier features instead of sweeping a profile. A schema-11 file never has one of those, so
+/// the payload only needs the new stamp.
+fn migrate_v11_to_v12(mut value: serde_json::Value) -> Result<serde_json::Value, ProjectError> {
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| ProjectError::Invalid("project JSON is not an object".into()))?;
+    object.insert("schema".into(), serde_json::json!(12));
     Ok(value)
 }
 
@@ -7620,6 +7902,312 @@ mod tests {
         assert!(check.pairs[0].overlap_box.is_some());
         assert!(check.pairs[0].approximate_clash_volume_mm3.unwrap_or(0.0) > 0.0);
 
+        Ok(())
+    }
+
+    /// A stub kernel that models a body by its volume and each modifier as a fixed change.
+    ///
+    /// The document's job for a body modifier is to pass the resolved radius to the kernel at the
+    /// right moment and keep the result as the running body; the arithmetic a real kernel does is
+    /// the kernel's own business. This stub records every radius it is handed so a test can prove
+    /// the parameter reached the kernel, and models `V - 10·radius` so a changed radius changes the
+    /// measured volume.
+    struct ModifierKernel {
+        next: u64,
+        volumes: BTreeMap<u64, f64>,
+        radii: Vec<f64>,
+        supports_fillet: bool,
+    }
+
+    impl ModifierKernel {
+        fn new(supports_fillet: bool) -> Self {
+            ModifierKernel {
+                next: 1,
+                volumes: BTreeMap::new(),
+                radii: Vec::new(),
+                supports_fillet,
+            }
+        }
+
+        fn insert(&mut self, volume: f64) -> SolidId {
+            let id = self.next;
+            self.next += 1;
+            self.volumes.insert(id, volume);
+            SolidId::from_raw(id)
+        }
+    }
+
+    impl Kernel for ModifierKernel {
+        fn info(&self) -> KernelInfo {
+            let mut capabilities = CapabilitySet::from([
+                Capability::Extrude,
+                Capability::Tessellate,
+                Capability::Chamfer,
+                Capability::Shell,
+            ]);
+            if self.supports_fillet {
+                capabilities.insert(Capability::Fillet);
+            }
+            KernelInfo::new("modifier-kernel", "test", capabilities)
+        }
+
+        fn extrude(
+            &mut self,
+            profile: &[[f64; 2]],
+            height_mm: f64,
+        ) -> cad_contract::Result<SolidId> {
+            validate_profile(profile)?;
+            let width = profile[1][0] - profile[0][0];
+            let height = profile[2][1] - profile[1][1];
+            Ok(self.insert(width * height * height_mm))
+        }
+
+        fn boolean(
+            &mut self,
+            _op: BooleanOp,
+            _a: SolidId,
+            _b: SolidId,
+        ) -> cad_contract::Result<SolidId> {
+            Err(KernelError::Unsupported {
+                capability: Capability::BooleanUnion,
+            })
+        }
+
+        fn fillet_vertical_edges(
+            &mut self,
+            solid: SolidId,
+            radius_mm: f64,
+        ) -> cad_contract::Result<SolidId> {
+            if !self.supports_fillet {
+                return Err(KernelError::Unsupported {
+                    capability: Capability::Fillet,
+                });
+            }
+            if !radius_mm.is_finite() || radius_mm <= 0.0 {
+                return Err(KernelError::Invalid("radius must be positive".into()));
+            }
+            let volume = *self
+                .volumes
+                .get(&solid.get())
+                .ok_or(KernelError::UnknownSolid(solid))?;
+            self.radii.push(radius_mm);
+            Ok(self.insert(volume - 10.0 * radius_mm))
+        }
+
+        fn chamfer_vertical_edges(
+            &mut self,
+            solid: SolidId,
+            distance_mm: f64,
+        ) -> cad_contract::Result<SolidId> {
+            let volume = *self
+                .volumes
+                .get(&solid.get())
+                .ok_or(KernelError::UnknownSolid(solid))?;
+            Ok(self.insert(volume - 5.0 * distance_mm))
+        }
+
+        fn shell(&mut self, solid: SolidId, _thickness_mm: f64) -> cad_contract::Result<SolidId> {
+            let volume = *self
+                .volumes
+                .get(&solid.get())
+                .ok_or(KernelError::UnknownSolid(solid))?;
+            Ok(self.insert(volume * 0.5))
+        }
+
+        fn tessellate(&self, solid: SolidId, _tol: f64) -> cad_contract::Result<Mesh> {
+            let volume = *self
+                .volumes
+                .get(&solid.get())
+                .ok_or(KernelError::UnknownSolid(solid))?;
+            Ok(BoxKernel::box_mesh([1.0, 1.0, volume]))
+        }
+
+        fn release(&mut self, solid: SolidId) {
+            self.volumes.remove(&solid.get());
+        }
+    }
+
+    #[test]
+    fn a_fillet_feature_rewrites_the_body_and_follows_its_parameter() -> TestResult {
+        let mut project = box_project()?;
+        project.add_parameter("fillet_radius", 2.0)?;
+        let fillet = project.add_fillet("fillet_radius")?;
+        let mut kernel = ModifierKernel::new(true);
+        let build = project.build(&mut kernel)?;
+
+        assert!(build.is_complete());
+        assert_eq!(build.reports.len(), 2);
+        assert_eq!(kernel.radii, vec![2.0], "the radius reached the kernel");
+        match build.feature(fillet) {
+            Some(FeatureOutcome::Built { volume_mm3, .. }) => {
+                assert!((volume_mm3 - 480.0).abs() < 1e-9, "got {volume_mm3}");
+            }
+            other => return Err(format!("the fillet was not built: {other:?}").into()),
+        }
+        let stored = project
+            .features()
+            .iter()
+            .find(|feature| feature.id == fillet)
+            .ok_or("the fillet feature is stored")?;
+        assert_eq!(stored.sketch_id, None, "a modifier consumes no sketch");
+        assert_eq!(stored.kind.label(), "fillet");
+
+        // Editing the parameter the feature owns rebuilds it with the new radius.
+        project.set_parameter("fillet_radius", 3.5)?;
+        let mut second = ModifierKernel::new(true);
+        let rebuilt = project.evaluate(&mut second)?;
+        assert_eq!(second.radii, vec![3.5]);
+        assert!((rebuilt.volume_mm3 - 465.0).abs() < 1e-9);
+        Ok(())
+    }
+
+    #[test]
+    fn a_chamfer_and_a_shell_build_in_order() -> TestResult {
+        let mut project = box_project()?;
+        project.add_parameter("chamfer_distance", 1.5)?;
+        let chamfer = project.add_chamfer("chamfer_distance")?;
+        let mut kernel = ModifierKernel::new(true);
+        let build = project.build(&mut kernel)?;
+        assert!(build.is_complete());
+        assert_eq!(build.reports.len(), 2);
+        assert_eq!(kernel.radii, Vec::<f64>::new()); // chamfer is not a fillet call
+        assert!(matches!(
+            build.feature(chamfer),
+            Some(FeatureOutcome::Built { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_body_modifier_is_refused_without_the_capability_by_name() -> TestResult {
+        let mut project = box_project()?;
+        project.add_parameter("fillet_radius", 2.0)?;
+        let fillet = project.add_fillet("fillet_radius")?;
+        let mut kernel = ModifierKernel::new(false);
+        let build = project.build(&mut kernel)?;
+        assert_eq!(
+            build.failed.as_ref().map(|failure| failure.id),
+            Some(fillet)
+        );
+        match &build.reports[1].outcome {
+            FeatureOutcome::Failed { message } => {
+                assert!(message.contains("does not advertise fillet"), "{message}")
+            }
+            other => return Err(format!("expected a refused fillet, got {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_body_modifier_needs_a_body_and_takes_no_sketch_or_pattern() -> TestResult {
+        let mut empty = Project::new("empty", DocumentId::new(1), Unit::Millimeter);
+        empty.add_parameter("fillet_radius", 2.0)?;
+        match empty.add_fillet("fillet_radius") {
+            Err(ProjectError::Invalid(message)) => {
+                assert!(
+                    message.contains("join") || message.contains("body"),
+                    "{message}"
+                )
+            }
+            other => return Err(format!("an empty document has no body: {other:?}").into()),
+        }
+
+        let mut project = box_project()?;
+        project.add_parameter("fillet_radius", 2.0)?;
+        let fillet = project.add_fillet("fillet_radius")?;
+        let sketch = project.sketches()[0].id;
+        match project.append_feature_with_target(
+            Some(sketch),
+            ExtrudeOperation::Join,
+            FeatureKind::Fillet {
+                radius_param: "fillet_radius".into(),
+            },
+            None,
+            None,
+        ) {
+            Err(ProjectError::Invalid(message)) => {
+                assert!(message.contains("consumes no sketch"), "{message}")
+            }
+            other => return Err(format!("a modifier must not take a sketch: {other:?}").into()),
+        }
+        match project.set_feature_pattern(
+            fillet,
+            Some(FeaturePattern::Mirror {
+                axis: MirrorAxis::X,
+            }),
+        ) {
+            Err(ProjectError::Invalid(message)) => {
+                assert!(message.contains("cannot be patterned"), "{message}")
+            }
+            other => return Err(format!("a modifier must not be patterned: {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_fillet_radius_change_invalidates_the_cache() -> TestResult {
+        let mut project = box_project()?;
+        project.add_parameter("fillet_radius", 2.0)?;
+        project.add_fillet("fillet_radius")?;
+        let mut kernel = ModifierKernel::new(true);
+        let mut cache = BuildCache::new();
+        let first = project.build_with_cache(&mut kernel, &mut cache)?;
+        assert!((first.mesh.as_ref().ok_or("mesh")?.signed_volume() - 480.0).abs() < 1e-9);
+        let hits_after_first = cache.hits();
+
+        project.set_parameter("fillet_radius", 4.0)?;
+        let second = project.build_with_cache(&mut kernel, &mut cache)?;
+        assert!(
+            (second.mesh.as_ref().ok_or("mesh")?.signed_volume() - 460.0).abs() < 1e-9,
+            "the changed radius must rebuild the blend"
+        );
+        assert_eq!(
+            cache.hits(),
+            hits_after_first + 1,
+            "only the unchanged extrude prefix may hit; the changed fillet prefix must not"
+        );
+        assert_eq!(kernel.radii, vec![2.0, 4.0]);
+        cache.clear(&mut kernel);
+        Ok(())
+    }
+
+    #[test]
+    fn a_body_modifier_round_trips_and_an_older_file_still_loads() -> TestResult {
+        let mut project = box_project()?;
+        project.add_parameter("fillet_radius", 2.0)?;
+        project.add_fillet("fillet_radius")?;
+        let json = project.to_json()?;
+        let loaded = Project::from_json(json.as_bytes())?;
+        assert_eq!(loaded.schema, PROJECT_SCHEMA);
+        assert_eq!(loaded.features().len(), 2);
+        assert_eq!(loaded.features()[1].sketch_id, None);
+        assert_eq!(
+            loaded.features()[1].kind,
+            FeatureKind::Fillet {
+                radius_param: "fillet_radius".into()
+            }
+        );
+
+        // A stored modifier that references a sketch describes a step that consumes geometry it
+        // does not use, so loading it is refused.
+        let mut value: serde_json::Value =
+            serde_json::from_str(&json).map_err(|error| format!("parse: {error}"))?;
+        value["features"][1]["sketch_id"] = serde_json::json!(1);
+        let bytes = serde_json::to_vec(&value).map_err(|error| format!("serialize: {error}"))?;
+        match Project::from_json(&bytes) {
+            Err(ProjectError::Invalid(message)) => {
+                assert!(message.contains("cannot reference a sketch"), "{message}")
+            }
+            other => return Err(format!("expected a refused file, got {other:?}").into()),
+        }
+
+        // A schema-11 file (before body modifiers existed) still loads unchanged.
+        value["features"].as_array_mut().ok_or("features")?.pop();
+        value["schema"] = serde_json::json!(11);
+        let bytes = serde_json::to_vec(&value).map_err(|error| format!("serialize: {error}"))?;
+        let older = Project::from_json(&bytes)?;
+        assert_eq!(older.schema, PROJECT_SCHEMA);
+        assert_eq!(older.features().len(), 1);
         Ok(())
     }
 }

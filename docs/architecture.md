@@ -289,15 +289,17 @@ cad-studio  ──  cad-document (parameters, feature graph, undo, .zcad)
    sync, hosted storage, or concurrent multi-user editing (a share is one document, one history, and
    whichever client last wrote wins). `wasm32-unknown-unknown` is not
    installed on this machine and no WASM build was attempted; neither is claimed.
-4. **The feature graph is linear and single-body.** `.zcad` schema 11 persists a header, named
+4. **The feature graph is linear and single-body.** `.zcad` schema 12 persists a header, named
    parameters, an ordered list of sketches and features with stable IDs, where the first feature
    starts the body and every later one is a join (union into the body) or a cut (difference out of
    the body) through the kernel's booleans. A feature is an extrude by a parameter, swept up or down
    from its sketch's horizontal plane at any height above z = 0, or a revolve of the sketch about one of its own axes, a full turn or a capped partial
    angle; a profile that crosses the axis is refused because it has no solid of revolution. A sketch profile is a rectangle, circle, regular polygon, drawn polyline or arc sector;
-   there is only one closed profile per sketch, not an entity graph. There is no sweep, loft, fillet,
-   pattern, arbitrary-axis revolve, multi-body,
-   constraint solver, assembly or drawing. A per-feature
+   there is only one closed profile per sketch, not an entity graph. A feature may also be a **body
+   modifier** — a fillet, chamfer or shell — which consumes no sketch and rewrites the body built by
+   the earlier features; it must follow that body, cannot be patterned, and owns the parameter that
+   drives it. There is no sweep, loft, pattern, arbitrary-axis revolve, multi-body, general B-rep
+   blend, constraint solver, assembly or drawing. A per-feature
    `BuildCache` keeps the body after each function prefix, so an unchanged request does no kernel work
    and an edit re-runs only the features that read it; it is session state, never persisted, and
    `Project::build` remains the uncached path. Up to 32 **named revisions** are persisted with the
@@ -305,9 +307,9 @@ cad-studio  ──  cad-document (parameters, feature graph, undo, .zcad)
    Alongside the file, `<name>.zcad.recovery` holds the last unsaved edit and `<name>.zcad.backup`
    holds the previous good save, and neither is read unless the project itself cannot be opened. The
    header and payload schema are versioned
-   independently, and schema 1…10 files migrate on load without being rewritten on disk; schema 9
-   added the embedded derived-artifact registry, schema 10 imported mesh bodies and schema 11 a
-   revolve angle. An
+   independently, and schema 1…11 files migrate on load without being rewritten on disk; schema 9
+   added the embedded derived-artifact registry, schema 10 imported mesh bodies, schema 11 a
+   revolve angle and schema 12 sketch-less body modifiers. An
    unsaved edit is snapshotted to a separate `<project>.recovery` file after each change, so a crash
    loses no work and a corrupt project file can still be recovered; the snapshot never writes the
    project, and saving or discarding removes it.

@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.94%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Proprietary%20%2F%20Commercial-blue.svg)](LICENSE)
 [![Safety](https://img.shields.io/badge/Unsafe%20Code-FORBIDDEN-brightgreen.svg)](#security-and-safety)
-[![Tests Passing](https://img.shields.io/badge/Tests-1119%20Passed%20(100%25)-success.svg)](#testing-and-verification)
+[![Tests Passing](https://img.shields.io/badge/Tests-1127%20Passed%20(100%25)-success.svg)](#testing-and-verification)
 [![Assertions](https://img.shields.io/badge/Assertions-1%2C206%20Verified-success.svg)](#testing-and-verification)
 
 AtlasCAD is a modern, high-performance, local-first engineering workspace built in memory-safe Rust with WebGL 2.0 visualization. It unites parametric 3D B-Rep CAD, precision 2D drafting, multiphysics engineering simulation (FEA, thermal, modal, chemical reacting flows), 3-axis CNC CAM, an interactive 6-DOF aerodynamic flight physics simulator, a content-addressed multi-tier asset store, and real-time multi-user collaboration.
@@ -56,7 +56,7 @@ flowchart TD
 ### Pillar 1: Parametric 3D Solid Modeling & 2D Drafting
 - **Parametric History Tree**: Features (extrude as new body, join, cut, revolve about arbitrary axes) record design intent with per-feature caching and crash-recovery snapshots.
 - **Precision 2D Drafting**: Full CAD drafting engine with layers (on/off/locked), points, lines, circles, polylines, arcs, dimensions, text, blocks, **semantic GD&T feature control frames written as real DXF `TOLERANCE` entities (ezdxf-verified in CI)**, title blocks, and vector PDF plotting (A4 through A0, Letter).
-- **3D Feature Operations**: Constant-radius vertical-edge **fillet**, **chamfer** and closed **shell** on box bodies in `cad-kernel-truck`, each validated against closed-form volume and surface area, watertight, and measured by Open CASCADE from the exported STEP in CI (a 20 mm cube filleted at r=2 measures 7930.917 mm³ against the analytic 7931.327); an oversized radius, chamfer or wall is refused with the limit named, never silently ignored.
+- **3D Feature Operations**: Constant-radius vertical-edge **fillet**, **chamfer** and closed **shell** on box bodies in `cad-kernel-truck`, each validated against closed-form volume and surface area, watertight, and measured by Open CASCADE from the exported STEP in CI (a 20 mm cube filleted at r=2 measures 7930.917 mm³ against the analytic 7931.327); an oversized radius, chamfer or wall is refused with the limit named, never silently ignored. They are **document features** too: they consume no sketch, own the parameter that drives them (so editing it rebuilds the blend), and `cad.solid.fillet`/`chamfer`/`shell` apply them to the open document, reporting the rebuilt volume and refusing a body the kernel cannot blend with the kernel's own measurement.
 - **Interoperability**: Bidirectional DXF R12 exchange, ISO 10303-21 STEP AP242 analytic B-Rep export (real planes and straight edges for planar bodies, read back by Open CASCADE in CI) with a faceted AP214 option, binary STL with analytic normals, ASTM/ISO 52915 3MF additive manufacturing packages, and DaVinci Resolve / OpenUSD integration.
 
 ### Pillar 2: Multidisciplinary Simulation (CAE) & CNC CAM
@@ -267,7 +267,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 AtlasCAD enforces the highest standards of software verification and safety:
 
 - **`#![forbid(unsafe_code)]`**: Unsafe code is forbidden across all platform crates.
-- **Comprehensive Test Suite**: 1,119 workspace tests passing (123 suites), including 64 HTTP integration tests in `crates/cad-studio/tests/http_api.rs` (one of them the password/`--require-auth` boundary) and 3 CLI tests for the assembly mate solver, plus a 1,579-assertion live demo, an Open CASCADE round-trip of the analytic STEP writer, and an ffprobe-verified H.264 render in CI.
+- **Comprehensive Test Suite**: 1,127 workspace tests passing (123 suites), including 65 HTTP integration tests in `crates/cad-studio/tests/http_api.rs` (one of them the password/`--require-auth` boundary) and 3 CLI tests for the assembly mate solver, plus a 1,579-assertion live demo, an Open CASCADE round-trip of the analytic STEP writer, and an ffprobe-verified H.264 render in CI.
 - **Exhaustive Verification Script**: `python3 scripts/full-check.py` validates **1,206 assertions** across sketch profiles, Boolean operations, drafting, FEA simulation, CAM toolpaths, audit chains, asset store permissions, and collaboration locks.
 - **Zero Clippy Warnings**: Maintained under `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 

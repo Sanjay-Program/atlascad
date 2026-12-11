@@ -72,7 +72,7 @@ end-to-end run is not a performance measurement.
 | Item | Rung | Record |
 |---|---|---|
 | 3D Assembly mates & joint kinematics | **1–2** | `docs/research/INDUSTRY_TOOLSETS.md` §3B |
-| 3D Fillet / chamfer / shell, general B-Rep | **6 for box bodies, 1 otherwise** | `cad-kernel-truck::features` fillets/chamfers the four vertical edges of an axis-aligned box (faceted blend, closed-form volume and area asserted) and shells it with the kernel's own boolean; Open CASCADE measures the exported STEP in CI. General B-reps, non-vertical edges, open-face shells, document features, `cad.solid.*` commands and UI are absent — see `docs/roadmap/COMPETITIVE_PROGRAM.md` §M2 |
+| 3D Fillet / chamfer / shell, general B-Rep | **6 for box bodies, 1 otherwise** | `cad-kernel-truck::features` fillets/chamfers the four vertical edges of an axis-aligned box (faceted blend, closed-form volume and area asserted) and shells it with the kernel's own boolean; Open CASCADE measures the exported STEP in CI. They are document features too (schema 12: no sketch, own parameter, rebuild on edit) driven by `cad.solid.fillet`/`chamfer`/`shell`, which report the rebuilt volume and refuse a non-box body with `422`. General B-reps, non-vertical edges, open-face shells and UI controls are absent — see `docs/roadmap/COMPETITIVE_PROGRAM.md` §M2 |
 | Sweep / loft | **1–2** | contract declares `Sweep`/`Loft`, no adapter |
 | STEP / 3MF / OBJ / glTF / IFC / GIS formats | **0–1** | matrix §3; nothing wired in the platform path. **DXF is the exception and is at rung 8** — see §2 |
 | Industry workspaces (architecture, electrical, MEP, plant, GIS, raster) | **1–2** | `docs/research/INDUSTRY_TOOLSETS.md`; **none implemented** |

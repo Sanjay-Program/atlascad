@@ -971,6 +971,18 @@ impl Kernel for TruckKernel {
         self.translate_with_budget(solid, delta_mm, &Budget::unlimited())
     }
 
+    fn fillet_vertical_edges(&mut self, solid: SolidId, radius_mm: f64) -> Result<SolidId> {
+        self.fillet_vertical_edges_with_budget(solid, radius_mm, &Budget::unlimited())
+    }
+
+    fn chamfer_vertical_edges(&mut self, solid: SolidId, distance_mm: f64) -> Result<SolidId> {
+        self.chamfer_vertical_edges_with_budget(solid, distance_mm, &Budget::unlimited())
+    }
+
+    fn shell(&mut self, solid: SolidId, thickness_mm: f64) -> Result<SolidId> {
+        self.shell_with_budget(solid, thickness_mm, &Budget::unlimited())
+    }
+
     fn tessellate(&self, solid: SolidId, chord_tol_mm: f64) -> Result<Mesh> {
         self.tessellate_with_budget(solid, chord_tol_mm, &Budget::unlimited())
     }
@@ -2268,6 +2280,26 @@ mod tests {
                 "a boolean result must refuse analytic export, got {other:?}"
             ))),
         }
+    }
+
+    /// The [`Kernel`] trait's modifiers must build the same bodies as the inherent methods: the
+    /// document calls the trait, and a trait method that quietly did nothing would make every
+    /// document fillet a no-op that still reported a feature.
+    #[test]
+    fn the_trait_modifiers_build_the_measured_bodies() -> TestResult {
+        let mut kernel = TruckKernel::new();
+        let cube = kernel.extrude(&square(20.0), 20.0)?;
+        let filleted = <TruckKernel as Kernel>::fillet_vertical_edges(&mut kernel, cube, 2.0)?;
+        close(kernel.volume(filleted)?, 7930.917, 0.01, "fillet volume")?;
+
+        let cube = kernel.extrude(&square(20.0), 20.0)?;
+        let chamfered = <TruckKernel as Kernel>::chamfer_vertical_edges(&mut kernel, cube, 2.0)?;
+        close(kernel.volume(chamfered)?, 7840.0, 1e-6, "chamfer volume")?;
+
+        let cube = kernel.extrude(&square(20.0), 20.0)?;
+        let shelled = kernel.shell(cube, 1.0)?;
+        close(kernel.volume(shelled)?, 2168.0, 1e-6, "shell volume")?;
+        Ok(())
     }
 
     /// Exporting a released handle is an error, not an empty file.

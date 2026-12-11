@@ -321,12 +321,16 @@ struct SketchView {
 #[derive(Debug, Serialize)]
 struct FeatureView {
     id: u64,
-    sketch_id: u64,
-    /// `extrude` or `revolve`.
+    /// The sketch this feature consumes; `null` for a fillet, chamfer or shell, which rewrites the
+    /// body and takes no profile.
+    sketch_id: Option<u64>,
+    /// `extrude`, `revolve`, `fillet`, `chamfer` or `shell`.
     kind: &'static str,
-    /// For an extrude: the parameter that drives its depth.
+    /// For an extrude: the parameter that drives its depth. For a fillet, chamfer or shell: the
+    /// parameter that drives its radius, distance or wall thickness.
     depth_param: Option<String>,
-    /// For an extrude: that depth in millimetres.
+    /// For an extrude: that depth in millimetres. For a fillet, chamfer or shell: its size in
+    /// millimetres.
     depth_mm: Option<f64>,
     /// For a revolve: `vertical` or `horizontal`, the sketch axis it turns about.
     axis: Option<&'static str>,
@@ -1151,10 +1155,31 @@ impl StudioState {
                 FeatureKind::Revolve { axis, angle_deg } => {
                     (None, None, Some(axis.label()), Some(*angle_deg), None)
                 }
+                FeatureKind::Fillet { radius_param } => (
+                    Some(radius_param.clone()),
+                    Some(unit.to_mm(self.project.parameter(radius_param)?)),
+                    None,
+                    None,
+                    None,
+                ),
+                FeatureKind::Chamfer { distance_param } => (
+                    Some(distance_param.clone()),
+                    Some(unit.to_mm(self.project.parameter(distance_param)?)),
+                    None,
+                    None,
+                    None,
+                ),
+                FeatureKind::Shell { thickness_param } => (
+                    Some(thickness_param.clone()),
+                    Some(unit.to_mm(self.project.parameter(thickness_param)?)),
+                    None,
+                    None,
+                    None,
+                ),
             };
             features.push(FeatureView {
                 id: feature.id.get(),
-                sketch_id: feature.sketch_id.get(),
+                sketch_id: feature.sketch_id.map(|id| id.get()),
                 kind: feature.kind.label(),
                 depth_param,
                 depth_mm,
@@ -1172,7 +1197,8 @@ impl StudioState {
             .project
             .features()
             .last()
-            .and_then(|feature| self.project.sketch(feature.sketch_id))
+            .and_then(|feature| feature.sketch_id)
+            .and_then(|id| self.project.sketch(id))
             .or_else(|| self.project.sketches().first())
             .map(|sketch| self.project.sketch_profile_mm(sketch))
             .transpose()?;
@@ -1331,6 +1357,30 @@ impl StudioState {
     where
         F: FnOnce(&mut Project) -> Result<(), ProjectError>,
     {
+        self.mutate_rollback(change, false)
+    }
+
+    /// Like [`Self::mutate_checked`], but a rebuild the kernel refuses is a failed computation
+    /// (422) carrying the kernel's own words rather than a malformed request.
+    ///
+    /// The distinction is the one the HTTP layer already draws for a solver: the request was well
+    /// formed, the geometry was understood, and the operation was rejected. A fillet on a body the
+    /// kernel cannot blend is exactly that case.
+    fn mutate_refusing<F>(&mut self, change: F) -> Result<StatePayload, StudioError>
+    where
+        F: FnOnce(&mut Project) -> Result<(), ProjectError>,
+    {
+        self.mutate_rollback(change, true)
+    }
+
+    fn mutate_rollback<F>(
+        &mut self,
+        change: F,
+        refusal_is_422: bool,
+    ) -> Result<StatePayload, StudioError>
+    where
+        F: FnOnce(&mut Project) -> Result<(), ProjectError>,
+    {
         let backup = self.project.clone();
         let payload = self.mutate(change)?;
         let failure = payload
@@ -1342,9 +1392,13 @@ impl StudioState {
         };
         self.project = backup;
         self.autosave();
-        Err(StudioError::BadRequest(format!(
-            "feature {feature} cannot be rebuilt, so the change was not kept: {message}"
-        )))
+        let message =
+            format!("feature {feature} cannot be rebuilt, so the change was not kept: {message}");
+        if refusal_is_422 {
+            Err(StudioError::SolverRejected(message))
+        } else {
+            Err(StudioError::BadRequest(message))
+        }
     }
 
     /// Keep the unsaved edit in a recovery snapshot, next to the project file.
@@ -10264,6 +10318,58 @@ namespace AtlasCAD.Unity
                     "depth_mm": depth,
                     "origin_mm": origin,
                     "operation": requested,
+                    "revision": position.revision,
+                    "geometry": {
+                        "volume_mm3": position.geometry.volume_mm3,
+                        "surface_area_mm2": position.geometry.surface_area_mm2,
+                        "triangles": position.geometry.triangles,
+                    },
+                    "bounds": position.bounds,
+                })
+            }
+            "cad.solid.fillet" | "cad.solid.chamfer" | "cad.solid.shell" => {
+                let (what, argument) = match req.command_id.as_str() {
+                    "cad.solid.fillet" => ("fillet", "radius_mm"),
+                    "cad.solid.chamfer" => ("chamfer", "distance_mm"),
+                    _ => ("shell", "thickness_mm"),
+                };
+                let size_mm = req
+                    .arguments
+                    .get(argument)
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0);
+                if !size_mm.is_finite() || size_mm <= 0.0 {
+                    return Err(StudioError::BadRequest(format!(
+                        "{argument} must be a positive number of millimetres"
+                    )));
+                }
+                // The modifier owns the parameter that drives it, so editing that parameter
+                // rebuilds the blend and no existing feature's drive parameter is overwritten.
+                let mut created = None;
+                let mut parameter = String::new();
+                let position = self.mutate_refusing(|project| {
+                    parameter = format!("{what}_{}_size", project.features().len() + 1);
+                    if project.parameter(&parameter).is_ok() {
+                        project.set_parameter(&parameter, size_mm)?;
+                    } else {
+                        project.add_parameter(&parameter, size_mm)?;
+                    }
+                    created = Some(match what {
+                        "fillet" => project.add_fillet(&parameter)?,
+                        "chamfer" => project.add_chamfer(&parameter)?,
+                        _ => project.add_shell(&parameter)?,
+                    });
+                    Ok(())
+                })?;
+                let feature_id = created
+                    .ok_or_else(|| StudioError::BadRequest(format!("the {what} was not created")))?
+                    .get();
+                serde_json::json!({
+                    "status": "Created",
+                    "feature_id": feature_id,
+                    "kind": what,
+                    "size_mm": size_mm,
+                    "parameter": parameter,
                     "revision": position.revision,
                     "geometry": {
                         "volume_mm3": position.geometry.volume_mm3,

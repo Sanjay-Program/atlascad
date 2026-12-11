@@ -208,6 +208,64 @@ pub fn register_builtin_commands(registry: &mut CommandRegistry) -> Result<(), C
         }),
     )?;
 
+    registry.register(
+        CommandSchema::new(
+            "cad.solid.fillet",
+            "Round Body Edges",
+            "Rounds the vertical edges of the body built so far by a radius, as a feature that \
+             rebuilds when its radius parameter changes. Only bodies the kernel can blend are \
+             accepted; a refused body is reported with the kernel's own measurement.",
+            CommandCategory::Features,
+        )
+        .with_permission(CommandPermission::GeometryCreate)
+        .with_argument(CommandArgument {
+            name: "radius_mm".into(),
+            arg_type: ArgumentType::Number,
+            description: "Fillet radius in millimetres".into(),
+            required: true,
+            default_value: Some(serde_json::json!(1.0)),
+            validation_rules: vec![ValidationRule::Min(0.001)],
+        }),
+    )?;
+
+    registry.register(
+        CommandSchema::new(
+            "cad.solid.chamfer",
+            "Cut Body Edges Back",
+            "Cuts the vertical edges of the body built so far back by a distance, as a feature that \
+             rebuilds when its distance parameter changes.",
+            CommandCategory::Features,
+        )
+        .with_permission(CommandPermission::GeometryCreate)
+        .with_argument(CommandArgument {
+            name: "distance_mm".into(),
+            arg_type: ArgumentType::Number,
+            description: "Chamfer distance in millimetres".into(),
+            required: true,
+            default_value: Some(serde_json::json!(1.0)),
+            validation_rules: vec![ValidationRule::Min(0.001)],
+        }),
+    )?;
+
+    registry.register(
+        CommandSchema::new(
+            "cad.solid.shell",
+            "Hollow Body",
+            "Hollows the body built so far to a closed wall of the requested thickness, as a \
+             feature that rebuilds when its thickness parameter changes.",
+            CommandCategory::Features,
+        )
+        .with_permission(CommandPermission::GeometryCreate)
+        .with_argument(CommandArgument {
+            name: "thickness_mm".into(),
+            arg_type: ArgumentType::Number,
+            description: "Wall thickness in millimetres".into(),
+            required: true,
+            default_value: Some(serde_json::json!(1.0)),
+            validation_rules: vec![ValidationRule::Min(0.001)],
+        }),
+    )?;
+
     // --- 3. Material & Mesh Commands ---
     registry.register(
         CommandSchema::new(

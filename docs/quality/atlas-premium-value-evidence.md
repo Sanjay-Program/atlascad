@@ -11,7 +11,7 @@ invented ROI and no claim that a commercial product has been replaced.
 
 | Customer job | Current alternative | AtlasCAD capability | Verified workflow | Measured benefit | Evidence | Gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Model a parametric part | Inventor / SolidWorks / Onshape | profiles, extrude/join/cut/revolve, parameters, history, undo | create box → sketch → extrude → cut → save → reopen | 0.97 ms state read; 9 MB RSS; exact analytic volumes | 59 HTTP tests, 1,206 full-check assertions | no sketch constraints or dimensions, no patterns or assemblies; fillet/chamfer/shell are kernel-level only (no document feature or UI yet) |
+| Model a parametric part | Inventor / SolidWorks / Onshape | profiles, extrude/join/cut/revolve, parameters, history, undo | create box → sketch → extrude → cut → save → reopen | 0.97 ms state read; 9 MB RSS; exact analytic volumes | 59 HTTP tests, 1,206 full-check assertions | no sketch constraints or dimensions, no patterns or assemblies; fillet/chamfer/shell are document features and commands but have no UI control yet |
 | Produce a drawing and PDF | AutoCAD / DraftSight | 2D editor, layers, DXF R12, titled PDF sheet | draw → dimension → DXF out → PDF plot | PDF text extracted; DXF re-read by the same reader | drafting tests, `pdftotext`, ezdxf for the DXF `TOLERANCE` entity | one plan view; no projected/section views or sheet sets; feature control frames only (no finish/weld symbols) |
 | Exchange geometry | STEP-centric PLM/CAM | STEP AP214 and STL write, STEP read as mesh body | export STEP → re-read → volume check | cube round-trip 500 mm³ | `cad-io` tests | faceted BREP; no analytic surfaces/assemblies; no IGES |
 | Check a static design | ANSYS / Abaqus | linear-static FEA, modal, thermal | cantilever solve | analytic cantilever comparison | 213 simulation tests | no general mesher, contact, nonlinear, solver choice |
@@ -33,7 +33,7 @@ invented ROI and no claim that a commercial product has been replaced.
    single document file with no database.
 3. **Breadth of analytical engineering models.** 140 analytical solvers with 213 unit tests, exposed
    through a single local API.
-4. **Test density in critical logic.** 1,119 workspace tests, an 11-fixture analytic corpus, and a
+4. **Test density in critical logic.** 1,127 workspace tests, an 11-fixture analytic corpus, and a
    1,579-assertion live harness; the media render is encoded and ffprobe-verified.
 
 None of these is a substitute for assemblies, real authentication, or the two engines that still

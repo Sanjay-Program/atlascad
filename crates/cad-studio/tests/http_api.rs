@@ -12839,3 +12839,165 @@ fn password_sessions_and_required_auth() -> Result<(), Box<dyn std::error::Error
     );
     Ok(())
 }
+
+/// Fillet, chamfer and shell are document features, not kernel demos: each command must append a
+/// feature driven by its own parameter, rebuild the body, report the measured geometry the model
+/// now holds, and leave the document untouched when the kernel refuses the body.
+#[test]
+fn body_modifier_commands_rebuild_the_document_they_describe()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TempDir::new()?;
+    let path = dir.path().join("modifiers.zcad");
+    let project = cad_document::Project::new(
+        "modifiers",
+        cad_contract::ids::DocumentId::new(1),
+        cad_contract::units::Unit::Millimeter,
+    );
+    project.save(&path)?;
+    let handle = start(project, path, 0)?;
+    let addr = handle.addr();
+
+    // A fillet before any body exists is malformed input, not a failed computation.
+    let early = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.fillet","arguments":{"radius_mm":2.0}}"#,
+    )?;
+    assert_eq!(
+        early.status,
+        400,
+        "a fillet needs a body: {}",
+        String::from_utf8_lossy(&early.body)
+    );
+
+    let box_cmd = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.box","arguments":{"width_mm":20.0,"height_mm":20.0,"depth_mm":20.0,"operation":"new_body"}}"#,
+    )?;
+    assert_eq!(box_cmd.status, 200, "box: {:?}", box_cmd.body);
+
+    let fillet = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.fillet","arguments":{"radius_mm":2.0}}"#,
+    )?;
+    assert_eq!(
+        fillet.status,
+        200,
+        "fillet command: {}",
+        String::from_utf8_lossy(&fillet.body)
+    );
+    let fillet_out = json(&fillet)?;
+    let fillet_out = &fillet_out["output"];
+    assert_eq!(fillet_out["kind"], "fillet");
+    assert_eq!(fillet_out["size_mm"], 2.0);
+    assert_eq!(fillet_out["parameter"], "fillet_2_size");
+    let fillet_volume = fillet_out["geometry"]["volume_mm3"]
+        .as_f64()
+        .ok_or("fillet volume")?;
+    // A 20 mm cube filleted r=2 with 64 inscribed chords per quadrant: the faceted body measures
+    // 7930.916668 mm³, and the ideal circular blend 7931.327412 mm³.
+    assert!(
+        (fillet_volume - 7930.916668).abs() < 0.01,
+        "filleted cube volume was {fillet_volume}"
+    );
+
+    // The document really holds the feature: it consumes no sketch, and the state's geometry is
+    // the same measured body the command reported.
+    let state = json(&get(addr, "/api/state")?)?;
+    let features = state["features"].as_array().ok_or("features")?;
+    assert_eq!(features.len(), 2);
+    assert!(
+        features[1]["sketch_id"].is_null(),
+        "a fillet takes no sketch: {:?}",
+        features[1]
+    );
+    assert_eq!(features[1]["kind"], "fillet");
+    let state_volume = state["geometry"]["volume_mm3"]
+        .as_f64()
+        .ok_or("state volume")?;
+    assert!((state_volume - fillet_volume).abs() < 1e-6);
+
+    // A chamfer of the filleted body is a body the kernel cannot blend. That is a failed
+    // computation (422) carrying the kernel's own measurement, and the document keeps the fillet.
+    let chamfer = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.chamfer","arguments":{"distance_mm":1.0}}"#,
+    )?;
+    assert_eq!(
+        chamfer.status,
+        422,
+        "chamfer on a non-box body: {}",
+        String::from_utf8_lossy(&chamfer.body)
+    );
+    let chamfer_error = json(&chamfer)?;
+    let message = chamfer_error["error"]["message"]
+        .as_str()
+        .ok_or("chamfer error message")?;
+    assert!(
+        message.contains("axis-aligned box only")
+            && message.contains("refused rather than approximated"),
+        "the kernel's measurement is reported: {message}"
+    );
+    let after = json(&get(addr, "/api/state")?)?;
+    assert_eq!(after["features"].as_array().ok_or("features")?.len(), 2);
+    assert!(
+        (after["geometry"]["volume_mm3"].as_f64().ok_or("volume")? - fillet_volume).abs() < 1e-6,
+        "a refused modifier changes nothing"
+    );
+
+    // A second document: an oversized radius is refused with its limit, and a shell builds.
+    let dir = TempDir::new()?;
+    let path = dir.path().join("shell.zcad");
+    let project = cad_document::Project::new(
+        "shell",
+        cad_contract::ids::DocumentId::new(2),
+        cad_contract::units::Unit::Millimeter,
+    );
+    project.save(&path)?;
+    let handle = start(project, path, 0)?;
+    let addr = handle.addr();
+    let box_cmd = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.box","arguments":{"width_mm":20.0,"height_mm":20.0,"depth_mm":20.0,"operation":"new_body"}}"#,
+    )?;
+    assert_eq!(box_cmd.status, 200, "box: {:?}", box_cmd.body);
+
+    let oversized = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.fillet","arguments":{"radius_mm":100.0}}"#,
+    )?;
+    assert_eq!(oversized.status, 422, "{:?}", oversized.body);
+    assert!(
+        json(&oversized)?["error"]["message"]
+            .as_str()
+            .ok_or("message")?
+            .contains("does not fit"),
+        "the limit is named"
+    );
+
+    let shell = post(
+        addr,
+        "/api/commands/execute",
+        r#"{"command_id":"cad.solid.shell","arguments":{"thickness_mm":1.0}}"#,
+    )?;
+    assert_eq!(shell.status, 200, "shell: {:?}", shell.body);
+    let shell_out = json(&shell)?;
+    let shell_out = &shell_out["output"];
+    let volume = shell_out["geometry"]["volume_mm3"]
+        .as_f64()
+        .ok_or("shell volume")?;
+    let area = shell_out["geometry"]["surface_area_mm2"]
+        .as_f64()
+        .ok_or("shell area")?;
+    // 8000 − 18³ = 2168 mm³ inside a closed wall; 6·20² + 6·18² = 4344 mm² of surface.
+    assert!((volume - 2168.0).abs() < 1e-6, "shell volume was {volume}");
+    assert!((area - 4344.0).abs() < 1e-6, "shell area was {area}");
+    assert_eq!(shell_out["parameter"], "shell_2_size");
+
+    Ok(())
+}

@@ -1995,7 +1995,10 @@
         row.title = `Sketch ${sketch.id}: ${profileName(sketch.profile.kind)}, ${sketch.segments} segments`;
       } else {
         const feature = entry.feature;
-        const label = feature.kind === "revolve" ? "Revolve" : "Extrude";
+        const label =
+          { revolve: "Revolve", extrude: "Extrude", fillet: "Fillet", chamfer: "Chamfer", shell: "Shell" }[
+            feature.kind
+          ] || feature.kind;
         const detail =
           feature.kind === "revolve"
             ? feature.axis
@@ -2006,7 +2009,9 @@
           element("span", "tree-meta", `${feature.operation} · ${detail}`),
           element("span", `tree-badge ${feature.status}`, feature.status)
         );
-        row.title = `${label} ${feature.id} (${feature.operation}) from sketch ${feature.sketch_id}`;
+        row.title = `${label} ${feature.id} (${feature.operation})${
+          feature.sketch_id === null ? " on the body" : ` from sketch ${feature.sketch_id}`
+        }`;
       }
       row.append(head);
       if (entry.kind === "feature" && entry.feature.message) {
@@ -2439,22 +2444,33 @@
       }
     } else if (selected && selected.kind === "feature") {
       const feature = selected.node;
+      const label =
+        { revolve: "Revolve", extrude: "Extrude", fillet: "Fillet", chamfer: "Chamfer", shell: "Shell" }[
+          feature.kind
+        ] || feature.kind;
       rows.push(
-        ["Selected", `${feature.kind === "revolve" ? "Revolve" : "Extrude"} ${feature.id}`],
+        ["Selected", `${label} ${feature.id}`],
         ["Operation", feature.operation],
         ["Status", feature.status],
-        ["Sketch", String(feature.sketch_id)]
+        feature.sketch_id === null
+          ? ["Body", "rewrites the body built by the earlier features"]
+          : ["Sketch", String(feature.sketch_id)]
       );
       if (feature.kind === "revolve") {
         const turn = feature.angle_deg === 360
           ? "full revolution"
           : `${formatNumber(feature.angle_deg)}°`;
         rows.push(["Axis", feature.axis], ["Turn", turn]);
-      } else {
+      } else if (feature.kind === "extrude") {
         rows.push(
           ["Depth parameter", feature.depth_param],
           ["Depth", `${formatNumber(feature.depth_mm / unitScale)} ${project.units}`],
           ["Direction", feature.direction === "down" ? "down (−Z)" : "up (+Z)"]
+        );
+      } else {
+        rows.push(
+          ["Size parameter", feature.depth_param],
+          ["Size", `${formatNumber(feature.depth_mm / unitScale)} ${project.units}`]
         );
       }
       if (typeof feature.volume_mm3 === "number") {

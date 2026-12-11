@@ -24,10 +24,10 @@ a plausible payload is not done.
 | Exchange | STEP AP214 faceted export/import, **AP242 analytic export for planar bodies** (OCCT-verified: 6 faces, 1000.000000 mm³ for a cube), STL, 3MF, glTF 2.0, Unity package | AP242 for revolved/B-spline bodies, IGES, Parasolid/ACIS import |
 | Simulation | Linear static, modal, steady-state thermal, 27 analytical domains, real CalculiX/gmsh/ngspice adapters with honest refusal | Nonlinear, buckling FEA, CFD, 5-axis machine simulation |
 | CAM | 2.5D/3-axis toolpaths, feeds/speeds, tool wear, postprocessors, 5-axis kinematic output | 5-axis simultaneous collision-checked toolpaths, turning, nesting |
-| Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
+| Data/AI | Typed 195-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
 | Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO; **24-frame 320×240 H.264 render of the document mesh, ffprobe-verified, with measured EBU R128 loudness and an MP4 download** | Decode, ProRes/AV1, GPU encode |
 
-Verified evidence at this commit: 1,119 workspace tests in 123 suites, 64/64 studio HTTP tests, an independently recomputed assembly-mate solution,
+Verified evidence at this commit: 1,127 workspace tests in 123 suites, 65/65 studio HTTP tests, an independently recomputed assembly-mate solution,
 an OCCT measurement of the fillet/chamfer/shell fixtures (7930.916668 / 7840.000000 / 2168.000000 mm³),
 1,579 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
 analytic STEP writer (6 faces, 1000.000000 mm³), an ffprobe-verified 24-frame H.264 render with
@@ -118,11 +118,22 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 - **The fillet is faceted, and says so:** it is a prism over four arcs of 64 inscribed chords —
   0.00015 mm worst sagitta at r = 2 — with no B-rep blend face. `features::prism_measurement_mm`
   returns the exact polygon volume and area (`2·A + P·h`), which is what the tests and OCCT confirm.
+- **In the document, as features:** `FeatureKind::Fillet`/`Chamfer`/`Shell` (project schema 12)
+  are ordered history steps that consume no sketch and rewrite the body built by the earlier
+  features. Each owns the parameter that drives it (`fillet_2_size`, `chamfer_3_size`, …), so an
+  edit to that parameter rebuilds the blend; the build-cache key hashes the resolved radius, so a
+  changed radius is a cache miss rather than a stale body (tested). `cad.solid.fillet`,
+  `cad.solid.chamfer` and `cad.solid.shell` run on the open document through
+  `/api/commands/execute` and return the rebuilt feature's measured volume, surface and bounds: a
+  20 mm cube filleted r = 2 reports 7930.917 mm³ and `GET /api/state` shows the same body; a shell
+  at 1 mm reports 2168.000 mm³ and 4344.000 mm². A modifier the kernel refuses is `422` with its
+  own measured reason (chamfering the already-filleted body names the measured 7930.917 mm³ inside
+  an 8000 mm³ bounding box) and the document keeps the last good body and feature count. The model
+  tree lists the feature with its size and no sketch.
 - **Still absent:** fillet/chamfer/shell on general B-reps and on edges other than the four vertical
-  ones, open-face shells, sweep and loft, feature-tree nodes with stable ids for these operations,
-  the `cad.solid.fillet`/`chamfer`/`shell` commands with their `/api/cad/*` routes and `422`
-  mapping, and any studio UI. The document therefore still models boxes without finishing
-  operations.
+  ones, open-face shells, sweep and loft, dedicated `/api/cad/*` routes (the commands are the
+  interface) and any studio UI control for these operations — the commands can be driven from the
+  API, not yet from a button or dialog.
 - Competitor bar: table stakes since the 1990s; today's differentiator is rebuild stability. We have
   the stability (byte-identical rebuild) for these three operations and not yet the modelling depth.
 

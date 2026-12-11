@@ -17,7 +17,7 @@ fn commands_list_and_info_come_from_the_registry() -> Result<(), Box<dyn std::er
         String::from_utf8_lossy(&output.stderr)
     );
     let commands: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(commands.as_array().map(Vec::len), Some(192));
+    assert_eq!(commands.as_array().map(Vec::len), Some(195));
 
     let info = atlas(&["commands", "info", "sim.aerodynamics.solve"])?;
     assert!(info.status.success());

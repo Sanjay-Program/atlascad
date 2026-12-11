@@ -4796,7 +4796,8 @@ pub fn plan_outline(
     let sketch = project
         .features()
         .last()
-        .and_then(|feature| project.sketch(feature.sketch_id))
+        .and_then(|feature| feature.sketch_id)
+        .and_then(|id| project.sketch(id))
         .or_else(|| project.sketches().first())
         .ok_or_else(|| {
             cad_document::ProjectError::Invalid("the project has no sketch to outline".into())

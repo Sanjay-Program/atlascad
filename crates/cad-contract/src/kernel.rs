@@ -196,6 +196,45 @@ pub trait Kernel {
         })
     }
 
+    /// Round the vertical edges of a prismatic body with radius `radius_mm`.
+    ///
+    /// "Vertical" means parallel to +Z, which is the only edge direction a body built by
+    /// [`extrude`](Kernel::extrude) can have. The result must be a valid closed solid whose volume
+    /// is the analytic blend of the input body, not an approximation the caller is expected to
+    /// accept: an adapter that can only blend a restricted class of bodies (an axis-aligned box,
+    /// say) must measure the body and return [`KernelError::Invalid`] naming the reason when it
+    /// cannot, rather than returning something close.
+    ///
+    /// The default implementation reports the capability as unsupported.
+    fn fillet_vertical_edges(&mut self, _solid: SolidId, _radius_mm: f64) -> Result<SolidId> {
+        Err(KernelError::Unsupported {
+            capability: Capability::Fillet,
+        })
+    }
+
+    /// Cut the vertical edges of a prismatic body back by `distance_mm`.
+    ///
+    /// Same edge scope and accuracy requirement as [`fillet_vertical_edges`](Kernel::fillet_vertical_edges).
+    ///
+    /// The default implementation reports the capability as unsupported.
+    fn chamfer_vertical_edges(&mut self, _solid: SolidId, _distance_mm: f64) -> Result<SolidId> {
+        Err(KernelError::Unsupported {
+            capability: Capability::Chamfer,
+        })
+    }
+
+    /// Hollow `solid` to a closed wall of `thickness_mm`, keeping its outer surfaces.
+    ///
+    /// Only a closed shell is specified: a shell that opens a face is a different operation with
+    /// its own face selection, and an adapter that cannot build one must not claim this one.
+    ///
+    /// The default implementation reports the capability as unsupported.
+    fn shell(&mut self, _solid: SolidId, _thickness_mm: f64) -> Result<SolidId> {
+        Err(KernelError::Unsupported {
+            capability: Capability::Shell,
+        })
+    }
+
     /// Analytic boundary-representation STEP text for `solid`, in millimetres.
     ///
     /// The file must describe the surfaces the kernel holds (planes, cylinders, cones, spheres,
