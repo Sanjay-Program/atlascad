@@ -71,6 +71,14 @@ jobs:
           python3 scripts/check-step-occt.py \
             target/step-fixtures/box.stp --expect-faces 6 --expect-volume 1000
 
+      # Fillet/chamfer/shell are exported as analytic planar-faced solids, so a foreign kernel can
+      # measure them. OCCT's volume and area are compared with values the script computes from the
+      # profile arithmetic, and the filleted part is also checked against the ideal circular fillet.
+      - name: measure a fillet, a chamfer and a shell with OCCT
+        run: |
+          cargo run -q -p cad-kernel-truck --example feature_fixtures -- target/feature-fixtures
+          python3 scripts/check-solid-features.py target/feature-fixtures
+
       - name: solve an assembly and recompute its residuals independently
         run: |
           cargo run -q -p cad-cli --bin atlas -- assembly solve \

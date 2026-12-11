@@ -1,6 +1,6 @@
 # AtlasCAD Competitive Program
 
-**As of:** 2026-12-11. **Commit:** `447081a` plus the local GD&T change (M1 planar AP242, M8 media, M6 local auth, M3 mate solver and M4 feature control frames shipped).
+**As of:** 2026-12-11. **Commit:** `c81a678` plus the local 3D-feature change (M1 planar AP242, M8 media, M6 local auth, M3 mate solver, M4 feature control frames and M2 fillet/chamfer/shell shipped).
 
 This document turns the December 2026 competitor research into a sequenced program. It is written
 against what this repository verifies, not against marketing pages: the authoritative lists are
@@ -18,7 +18,7 @@ a plausible payload is not done.
 
 | Area | Verified today | Not verified / absent |
 |---|---|---|
-| Modelling | Parametric feature tree, sketch profiles, extrude/join/cut/revolve, multi-body, mass properties, patterns, drawing editor, DXF/PDF | 3D fillet/chamfer/shell/sweep/loft, analytic STEP surfaces, direct modelling |
+| Modelling | Parametric feature tree, sketch profiles, extrude/join/cut/revolve, multi-body, mass properties, patterns, drawing editor, DXF/PDF, **kernel-level fillet/chamfer/shell for box bodies (OCCT-measured)** | General B-rep blends and non-vertical edges, sweep/loft, feature-tree nodes for features, analytic STEP surfaces, direct modelling |
 | Assemblies | Bill of materials, interference checks, clearance reports, **mate solver (concentric/coincident/distance, parent/child tree, residual-verified CLI)** | Assembly document and component poses, angle/tangent mates, DOF reporting, motion, exploded views, assembly drawings |
 | Documentation | Plan drawing, dimensions, DXF/PDF export, **semantic feature control frames** (characteristic + zone + datums) written as real DXF `TOLERANCE` entities and re-read by ezdxf | GD&T annotation UI, surface-finish/weld symbols, revision tables |
 | Exchange | STEP AP214 faceted export/import, **AP242 analytic export for planar bodies** (OCCT-verified: 6 faces, 1000.000000 mm³ for a cube), STL, 3MF, glTF 2.0, Unity package | AP242 for revolved/B-spline bodies, IGES, Parasolid/ACIS import |
@@ -27,7 +27,8 @@ a plausible payload is not done.
 | Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
 | Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO; **24-frame 320×240 H.264 render of the document mesh, ffprobe-verified, with measured EBU R128 loudness and an MP4 download** | Decode, ProRes/AV1, GPU encode |
 
-Verified evidence at this commit: 1,111 workspace tests in 123 suites, 64/64 studio HTTP tests, an independently recomputed assembly-mate solution,
+Verified evidence at this commit: 1,119 workspace tests in 123 suites, 64/64 studio HTTP tests, an independently recomputed assembly-mate solution,
+an OCCT measurement of the fillet/chamfer/shell fixtures (7930.916668 / 7840.000000 / 2168.000000 mm³),
 1,579 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
 analytic STEP writer (6 faces, 1000.000000 mm³), an ffprobe-verified 24-frame H.264 render with
 measured EBU R128 loudness, clippy `-D warnings`, fmt clean.
@@ -94,21 +95,36 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 - Competitor bar: every commercial CAD writes analytic AP242 for arbitrary B-reps. Prismatic parts
   now match that bar and are verified by a foreign kernel; revolved parts do not yet.
 
-### M2 — 3D feature depth
+### M2 — 3D feature depth — *fillet, chamfer and shell shipped for box bodies*
 
 **Outcome:** fillet, chamfer, shell, sweep and loft produce valid solids and survive rebuild.
 
-- Scope: `cad-kernel-truck` operations with radius/offset validation; feature-tree nodes with
-  stable ids; rebuild from parameters only.
-- Interface: `cad.solid.fillet`, `cad.solid.chamfer`, `cad.solid.shell`, `cad.solid.sweep`,
-  `cad.solid.loft` commands plus `/api/cad/*`; each refuses impossible input (radius > local
-  thickness) with `422`, never a silent no-op.
-- Acceptance:
-  - Volume and surface-area assertions against closed-form values for a filleted box
-    (r=2 mm: V = 8000 − (4−π)·r²·L, A within 0.1%).
-  - A shell of a 20×20×20 box with t=1 mm yields a closed solid with volume 8000 − 18³.
-  - Rebuild after changing a parameter matches a fresh build byte for byte.
-- Competitor bar: table stakes since the 1990s; today's differentiator is rebuild stability.
+- **Shipped this cycle:** `cad-kernel-truck::features` — `fillet_vertical_edges`,
+  `chamfer_vertical_edges` and `shell` (each with a `_with_budget` twin and an explicit arc-count
+  entry point for the fillet). All three meet the acceptance criteria on a 20 × 20 × 20 box:
+  - fillet at r = 2 measures **7930.917 mm³** against the closed form 7931.327 mm³ (−0.005 %,
+    from the faceted arc) and 2324.41 mm² surface within 0.1 %;
+  - chamfer at 2 mm measures **7840.000 mm³** and 2290.274 mm², both exact;
+  - shell at 1 mm measures **2168.000 mm³** (= 8000 − 18³) and 4344.000 mm², watertight;
+  - changing the radius and changing it back produces **byte-identical STEP** to a fresh build.
+  A foreign kernel measures the same fixtures: `scripts/check-solid-features.py` reads the exported
+  STEP with Open CASCADE and reports one valid solid each (7930.916668 / 7840.000000 /
+  2168.000000 mm³), in CI (`external-tools`) and in `scripts/gate.sh`.
+- **Refusals, not silent no-ops:** a radius above half the smaller plan dimension, a chamfer at or
+  above it, and a wall of half the smallest dimension or more return `TooLarge` with the limit in the
+  message; a non-positive or non-finite size returns `Invalid`; fewer than four chords per quadrant
+  returns `Invalid`; a body that does not fill its own bounding box returns `Failed` naming its
+  measured and bounding volumes. A refusal inserts no solid.
+- **The fillet is faceted, and says so:** it is a prism over four arcs of 64 inscribed chords —
+  0.00015 mm worst sagitta at r = 2 — with no B-rep blend face. `features::prism_measurement_mm`
+  returns the exact polygon volume and area (`2·A + P·h`), which is what the tests and OCCT confirm.
+- **Still absent:** fillet/chamfer/shell on general B-reps and on edges other than the four vertical
+  ones, open-face shells, sweep and loft, feature-tree nodes with stable ids for these operations,
+  the `cad.solid.fillet`/`chamfer`/`shell` commands with their `/api/cad/*` routes and `422`
+  mapping, and any studio UI. The document therefore still models boxes without finishing
+  operations.
+- Competitor bar: table stakes since the 1990s; today's differentiator is rebuild stability. We have
+  the stability (byte-identical rebuild) for these three operations and not yet the modelling depth.
 
 ### M3 — Assemblies and mates — *solver shipped, not yet in the document*
 
@@ -229,7 +245,7 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 | Order | Module | Depends on | Gate to start |
 |---:|---|---|---|
 | 1 | M1 analytic STEP | — | **box shipped**; cylinder waits on exact circular edges |
-| 2 | M2 3D features | M1 (validation via exchange) | fillet on box passes volume test |
+| 2 | M2 3D features | M1 (validation via exchange) | **fillet/chamfer/shell on a box pass closed-form volume and area, and OCCT measures the exported STEP**; document commands and UI remain |
 | 3 | M3 assemblies | M2 (component solids) | **solver + independent residual check shipped**; document/UI and clash re-runs remain |
 | 4 | M4 documentation | M3 (assembly views) | **feature control frames + ezdxf-verified DXF `TOLERANCE` shipped**; UI, finish/weld symbols and revision tables remain |
 | 5 | M5 5-axis CAM | M3 (fixtures) | collision validator covers holder |

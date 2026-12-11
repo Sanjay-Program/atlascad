@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub mod corpus;
+pub mod features;
 mod step;
 
 use cad_contract::capability::{Capability, CapabilitySet, KernelInfo};
@@ -898,7 +899,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 
 impl Kernel for TruckKernel {
     fn info(&self) -> KernelInfo {
-        // Only capabilities with a tested operation behind them. STEP/IGES, fillets, sweeps and
+        // Only capabilities with a tested operation behind them. STEP/IGES import, sweeps, lofts and
         // WASM are deliberately absent: this adapter does not implement them.
         KernelInfo::new(
             "truck",
@@ -923,6 +924,16 @@ impl Kernel for TruckKernel {
                 // entirely and is exact.
                 Capability::BooleanDifference,
                 Capability::BooleanIntersection,
+                // Fillet, chamfer and shell are advertised for **axis-aligned box bodies**, which is
+                // what `features` verifies by measurement (a body that does not fill its own
+                // bounding box is refused, not treated as one). A fillet here is a prism over an
+                // arc polygon, not a B-rep blend face: `features::blend_faceting_error_mm` states
+                // the worst-case gap. Declaring the capability is honest because the operation is
+                // real, measured by a foreign kernel in `scripts/check-solid-features.py`, and its
+                // limits are enforced rather than absorbed.
+                Capability::Fillet,
+                Capability::Chamfer,
+                Capability::Shell,
                 Capability::Transform,
                 Capability::Tessellate,
                 Capability::MassProperties,
@@ -1392,8 +1403,12 @@ mod tests {
         // Revolve is claimed because it is measured: see the cylinder and annulus tests below.
         assert!(info.supports(Capability::Revolve));
         assert!(info.supports(Capability::MassProperties));
+        // Fillet, chamfer and shell are advertised for box bodies only; the capability tests in
+        // `features` are what prove the operations, and a non-box body is refused there.
+        assert!(info.supports(Capability::Fillet));
+        assert!(info.supports(Capability::Chamfer));
+        assert!(info.supports(Capability::Shell));
         // Not implemented, so not advertised.
-        assert!(!info.supports(Capability::Fillet));
         assert!(!info.supports(Capability::Sweep));
         assert!(info.supports(Capability::StepExport));
         assert!(!info.supports(Capability::Wasm));

@@ -53,6 +53,14 @@ else
   echo "ezdxf is not installed: the DXF TOLERANCE entity is only round-tripped by the crate itself"
 fi
 
+step "3D features (foreign reader, when OCCT is installed)"
+if python3 -c 'import OCP' 2>/dev/null; then
+  cargo run "${OFFLINE[@]}" -q -p cad-kernel-truck --example feature_fixtures -- target/feature-fixtures
+  python3 scripts/check-solid-features.py target/feature-fixtures
+else
+  echo "OCP is not installed: fillet/chamfer/shell are only measured by the crate's own tests"
+fi
+
 step "analytic kernel corpus"
 cargo run "${OFFLINE[@]}" -q -p cad-kernel-truck --example corpus
 

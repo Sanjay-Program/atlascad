@@ -916,15 +916,16 @@ mod tests {
     #[test]
     fn an_unadvertised_operation_refuses_with_unsupported() {
         let kernel = TruckKernel::new();
-        // Fillets are in the contract but not implemented by this adapter, so they must refuse
-        // rather than attempt them. (Difference used to be the example here, then revolve; both are
-        // now advertised because both are measured correct.)
+        // Sweeps are in the contract but not implemented by this adapter, so they must refuse rather
+        // than attempt them. (Difference, revolve, then fillet/chamfer/shell used to be the example
+        // here; each is now advertised because each is measured correct.)
         assert_eq!(
-            kernel.require(Capability::Fillet),
+            kernel.require(Capability::Sweep),
             Err(KernelError::Unsupported {
-                capability: Capability::Fillet
+                capability: Capability::Sweep
             })
         );
+        assert!(kernel.require(Capability::Fillet).is_ok());
         assert!(kernel.require(Capability::BooleanDifference).is_ok());
         assert!(kernel.require(Capability::Revolve).is_ok());
     }

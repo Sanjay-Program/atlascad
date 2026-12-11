@@ -186,9 +186,19 @@ fn the_summary_reports_only_the_capabilities_that_were_exercised() -> TestResult
     let capabilities = &built.summary.capabilities;
     assert!(capabilities.iter().any(|c| c == "extrude"));
     assert!(capabilities.iter().any(|c| c == "tessellate"));
+    // Fillet, chamfer and shell are advertised for box bodies since the M2 work landed, and their
+    // limits are refused rather than absorbed. This assertion used to say the opposite; it was
+    // inverted when the measurement changed, rather than deleted.
+    for implemented in ["fillet", "chamfer", "shell"] {
+        assert!(
+            capabilities.iter().any(|c| c == implemented),
+            "{implemented} is measured correct and must be advertised: {capabilities:?}"
+        );
+    }
+    // Sweep is still not implemented, so it must not be advertised.
     assert!(
-        !capabilities.iter().any(|c| c == "fillet"),
-        "fillet is not implemented and must not be advertised: {capabilities:?}"
+        !capabilities.iter().any(|c| c == "sweep"),
+        "sweep is not implemented and must not be advertised: {capabilities:?}"
     );
     // Difference is advertised because it is measured correct through the adapter's repair
     // (docs/kernel-comparison.md §4.2). This assertion used to say the opposite; it was inverted
