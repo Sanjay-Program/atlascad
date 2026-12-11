@@ -28,7 +28,7 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 | Export: STEP AP242 analytic (planar bodies), STEP AP214 faceted, STL, 3MF, DXF, PDF | **Verified** | `/api/export/step` writes the kernel's B-rep: 6 `ADVANCED_FACE`/`PLANE` entities for a box, which Open CASCADE reads as 6 faces, one valid solid and 1000.000000 mm³ (`scripts/check-step-occt.py`, CI job `analytic-step`). Revolved/boolean/B-spline bodies refuse analytic export with the face named and fall back only when `representation=tessellated` is requested. `scripts/live-demo.py` DEMO 2/4 generates and checks each other file; release-gate validation re-reads them |
 | 2D drafting editor | **Verified** | Entity, layer, constraint, dimension and paper-space routes; DXF/PDF output checked in the live demo |
 | Sheet metal, fasteners, gears, springs | **Verified** | Analytical generators behind `/api/cad/*`; covered by workspace tests |
-| Assemblies, mates, large-part hierarchy | **Absent** | One document, one body; `PR-014`/audit scope notes |
+| Assembly mates | **Verified solver; not in the studio UI** | `cad-assembly` solves a parent/child tree of `concentric`, `coincident` and `distance` mates by fixed-point iteration until every residual is ≤ 1e-9 mm/rad; a contradictory set is refused with the worst mate and its residual (exit 3). `atlas assembly solve --job JOB.json` writes the poses; `scripts/check-assembly-mates.py` recomputes every mate from those poses independently. A two-level chain, angle/tangent mates, DOF reporting and the document/UI integration are **absent** |
 
 ## Analysis, CAM and simulation
 

@@ -396,6 +396,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cad-assembly"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cad-cae"
 version = "0.1.0"
 dependencies = [
@@ -421,6 +430,7 @@ dependencies = [
  "atlas-agent-orchestrator",
  "atlas-command-platform",
  "atlas-engine-manager",
+ "cad-assembly",
  "cad-cae",
  "cad-cam",
  "cad-contract",

@@ -1,0 +1,14 @@
+{
+  "parts": [
+    {"id": "base", "pose": {"translation": [0, 0, 0], "rotation": [0, 0, 0, 1]}},
+    {"id": "block", "parent": "base", "pose": {"translation": [7, -2, 3], "rotation": [0, 0, 0, 1]}}
+  ],
+  "mates": [
+    {"kind": "concentric",
+     "a": {"part": "base", "frame": {"origin": [0, 0, 0], "axis": [0, 0, 1]}},
+     "b": {"part": "block", "frame": {"origin": [0, 0, 0], "axis": [1, 0, 0]}}},
+    {"kind": "coincident", "offset_mm": 10,
+     "a": {"part": "base", "frame": {"origin": [0, 0, 0], "axis": [0, 0, 1]}},
+     "b": {"part": "block", "frame": {"origin": [0, 0, 0], "axis": [-1, 0, 0]}}}
+  ]
+}

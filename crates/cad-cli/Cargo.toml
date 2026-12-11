@@ -17,6 +17,7 @@ cad-io.workspace = true
 cad-cae.workspace = true
 cad-cam.workspace = true
 cad-engineering = { path = "../cad-engineering" }
+cad-assembly.workspace = true
 atlas-engine-manager.workspace = true
 atlas-command-platform.workspace = true
 atlas-agent-orchestrator.workspace = true

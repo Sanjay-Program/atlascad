@@ -86,6 +86,7 @@ fn run() -> Result<i32, CliError> {
         "dxf" => cmd_dxf(&rest),
         "dxf-import" => cmd_dxf_import(&rest),
         "step-import" => cmd_step_import(&rest),
+        "assembly" => cmd_assembly(&rest),
         "sheet" => cmd_sheet(&rest),
         "artifacts" => cmd_artifacts(&rest),
         "cae" => cmd_cae(&rest),
@@ -131,6 +132,7 @@ fn usage() {
     println!("  atlas dxf   --from DRAWING.zdraft --out DRAWING.dxf");
     println!("  atlas dxf-import --from DRAWING.dxf [--save DRAWING.zdraft] [--out DRAWING.dxf]");
     println!("  atlas step-import --from PART.stp [--out PART.stl]");
+    println!("  atlas assembly solve --job JOB.json [--out SOLUTION.json]");
     println!(
         "  atlas sheet --file PROJECT.zcad|DRAWING.zdraft --pdf SHEET.pdf [--paper A3] [--scale fit|N]"
     );
@@ -508,6 +510,84 @@ fn cmd_dxf_import(arguments: &[String]) -> Result<i32, CliError> {
 /// Reads the faceted STEP boundary representation back into a validated millimetre mesh. Without
 /// `--out` the command is a validator: it prints what the file contains and exits non-zero when the
 /// file cannot be read. A supplier's file can be checked before it is trusted in a study.
+/// `atlas assembly solve --job JOB.json [--out SOLUTION.json]`
+///
+/// The job names parts, each with an optional parent and a starting pose, and the mates between a
+/// part and its parent. Every solved mate is reported with its residual; a mate set that cannot
+/// hold at once is refused (exit code 3) and the message names the worst mate and its residual.
+fn cmd_assembly(arguments: &[String]) -> Result<i32, CliError> {
+    let (subcommand, rest) = arguments
+        .split_first()
+        .ok_or_else(|| CliError::Input("assembly needs a subcommand: solve".into()))?;
+    match subcommand.as_str() {
+        "solve" => cmd_assembly_solve(rest),
+        other => Err(CliError::Input(format!(
+            "unknown assembly subcommand `{other}`; use solve"
+        ))),
+    }
+}
+
+fn cmd_assembly_solve(arguments: &[String]) -> Result<i32, CliError> {
+    let flags = Flags::parse(arguments)?;
+    let from = PathBuf::from(flags.require("--job")?);
+    let text = std::fs::read_to_string(&from).map_err(|source| CliError::Io {
+        path: from.display().to_string(),
+        source,
+    })?;
+    let assembly: cad_assembly::Assembly = serde_json::from_str(&text).map_err(|error| {
+        CliError::Input(format!(
+            "{} is not a valid assembly job: {error}",
+            from.display()
+        ))
+    })?;
+    let solution = assembly.solve().map_err(|error| match error {
+        // A malformed job is the caller's input, not a solve refusal: exit 2, not 3.
+        cad_assembly::AssemblyError::Invalid(reason) => CliError::Input(reason),
+        cad_assembly::AssemblyError::NotConverged { .. } => CliError::Analysis(error.to_string()),
+    })?;
+    let max_mm = solution
+        .residuals
+        .iter()
+        .map(|residual| residual.residual_mm)
+        .fold(0.0_f64, f64::max);
+    let max_rad = solution
+        .residuals
+        .iter()
+        .map(|residual| residual.residual_rad)
+        .fold(0.0_f64, f64::max);
+    let summary = serde_json::json!({
+        "job": from.display().to_string(),
+        "solved": true,
+        "parts": solution.poses.len(),
+        "mates": solution.residuals.len(),
+        "iterations": solution.iterations,
+        "max_residual_mm": max_mm,
+        "max_residual_rad": max_rad,
+        "poses": solution.poses,
+        "residuals": solution.residuals,
+    });
+    if let Some(out) = flags.get("--out") {
+        let out = PathBuf::from(out);
+        let text = serde_json::to_string_pretty(&summary)
+            .map_err(|error| CliError::Input(format!("cannot serialise the solution: {error}")))?;
+        std::fs::write(&out, format!("{text}\n")).map_err(|source| CliError::Io {
+            path: out.display().to_string(),
+            source,
+        })?;
+        eprintln!("wrote {}", out.display());
+    }
+    print_json(&summary)?;
+    eprintln!(
+        "solved {} part(s) with {} mate(s) in {} iteration(s); worst residual {:.3e} mm, {:.3e} rad",
+        solution.poses.len(),
+        solution.residuals.len(),
+        solution.iterations,
+        max_mm,
+        max_rad
+    );
+    Ok(0)
+}
+
 fn cmd_step_import(arguments: &[String]) -> Result<i32, CliError> {
     let flags = Flags::parse(arguments)?;
     let from = PathBuf::from(flags.require("--from")?);

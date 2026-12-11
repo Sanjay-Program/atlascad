@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.94%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Proprietary%20%2F%20Commercial-blue.svg)](LICENSE)
 [![Safety](https://img.shields.io/badge/Unsafe%20Code-FORBIDDEN-brightgreen.svg)](#security-and-safety)
-[![Tests Passing](https://img.shields.io/badge/Tests-1088%20Passed%20(100%25)-success.svg)](#testing-and-verification)
+[![Tests Passing](https://img.shields.io/badge/Tests-1103%20Passed%20(100%25)-success.svg)](#testing-and-verification)
 [![Assertions](https://img.shields.io/badge/Assertions-1%2C206%20Verified-success.svg)](#testing-and-verification)
 
 AtlasCAD is a modern, high-performance, local-first engineering workspace built in memory-safe Rust with WebGL 2.0 visualization. It unites parametric 3D B-Rep CAD, precision 2D drafting, multiphysics engineering simulation (FEA, thermal, modal, chemical reacting flows), 3-axis CNC CAM, an interactive 6-DOF aerodynamic flight physics simulator, a content-addressed multi-tier asset store, and real-time multi-user collaboration.
@@ -183,7 +183,7 @@ published on `127.0.0.1` only. For a public, TLS-terminated deployment use the h
 # Build the optimized release binary
 cargo build --release -p cad-studio -p cad-cli
 
-# Run complete test suites & 1,206-assertion verification harness
+# Run complete test suites & 1,579-assertion verification harness
 cargo test --workspace
 python3 scripts/full-check.py
 
@@ -201,6 +201,9 @@ python3 scripts/full-check.py
 
 # Run a job without a studio, through the same execution path the API uses
 ./target/release/atlas engines run --engine occt --param step=@model.step
+
+# Solve assembly mates to poses, or refuse a contradictory set with the residual
+./target/release/atlas assembly solve --job testdata/assembly/pin-in-hole.json --out solved.json
 
 # Agent surface: the same engine facts and jobs over MCP (stdio JSON-RPC 2.0)
 ./target/release/atlas mcp call --tool atlas_engines_list
@@ -263,7 +266,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 AtlasCAD enforces the highest standards of software verification and safety:
 
 - **`#![forbid(unsafe_code)]`**: Unsafe code is forbidden across all platform crates.
-- **Comprehensive Test Suite**: 1,088 workspace tests passing (119 suites), including 64 HTTP integration tests in `crates/cad-studio/tests/http_api.rs` (one of them the password/`--require-auth` boundary), plus a 1,579-assertion live demo, an Open CASCADE round-trip of the analytic STEP writer, and an ffprobe-verified H.264 render in CI.
+- **Comprehensive Test Suite**: 1,103 workspace tests passing (122 suites), including 64 HTTP integration tests in `crates/cad-studio/tests/http_api.rs` (one of them the password/`--require-auth` boundary) and 3 CLI tests for the assembly mate solver, plus a 1,579-assertion live demo, an Open CASCADE round-trip of the analytic STEP writer, and an ffprobe-verified H.264 render in CI.
 - **Exhaustive Verification Script**: `python3 scripts/full-check.py` validates **1,206 assertions** across sketch profiles, Boolean operations, drafting, FEA simulation, CAM toolpaths, audit chains, asset store permissions, and collaboration locks.
 - **Zero Clippy Warnings**: Maintained under `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 

@@ -19,7 +19,7 @@ a plausible payload is not done.
 | Area | Verified today | Not verified / absent |
 |---|---|---|
 | Modelling | Parametric feature tree, sketch profiles, extrude/join/cut/revolve, multi-body, mass properties, patterns, drawing editor, DXF/PDF | 3D fillet/chamfer/shell/sweep/loft, analytic STEP surfaces, direct modelling |
-| Assemblies | Bill of materials, interference checks, clearance reports | Mates/joints, motion, exploded views, assembly drawings |
+| Assemblies | Bill of materials, interference checks, clearance reports, **mate solver (concentric/coincident/distance, parent/child tree, residual-verified CLI)** | Assembly document and component poses, angle/tangent mates, DOF reporting, motion, exploded views, assembly drawings |
 | Documentation | Plan drawing, dimensions, DXF/PDF export, GD&T data model only if present in the drawing document | GD&T annotation UI and semantic export, weld/finish symbols, revision tables |
 | Exchange | STEP AP214 faceted export/import, **AP242 analytic export for planar bodies** (OCCT-verified: 6 faces, 1000.000000 mm³ for a cube), STL, 3MF, glTF 2.0, Unity package | AP242 for revolved/B-spline bodies, IGES, Parasolid/ACIS import |
 | Simulation | Linear static, modal, steady-state thermal, 27 analytical domains, real CalculiX/gmsh/ngspice adapters with honest refusal | Nonlinear, buckling FEA, CFD, 5-axis machine simulation |
@@ -27,7 +27,7 @@ a plausible payload is not done.
 | Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
 | Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO; **24-frame 320×240 H.264 render of the document mesh, ffprobe-verified, with measured EBU R128 loudness and an MP4 download** | Decode, ProRes/AV1, GPU encode |
 
-Verified evidence at this commit: 1,088 workspace tests in 119 suites, 64/64 studio HTTP tests,
+Verified evidence at this commit: 1,103 workspace tests in 122 suites, 64/64 studio HTTP tests, an independently recomputed assembly-mate solution,
 1,579 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
 analytic STEP writer (6 faces, 1000.000000 mm³), an ffprobe-verified 24-frame H.264 render with
 measured EBU R128 loudness, clippy `-D warnings`, fmt clean.
@@ -110,17 +110,22 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
   - Rebuild after changing a parameter matches a fresh build byte for byte.
 - Competitor bar: table stakes since the 1990s; today's differentiator is rebuild stability.
 
-### M3 — Assemblies and mates
+### M3 — Assemblies and mates — *solver shipped, not yet in the document*
 
 **Outcome:** components can be positioned by mates, moved, and checked for clash.
 
-- Scope: assembly document, component instances with transforms, mate solver (coincident, concentric,
-  distance, angle, parallel, perpendicular, tangent), degrees-of-freedom reporting, exploded views.
-- Interface: `assembly.*` commands (`create`, `insert_component`, `add_mate`, `solve`, `explode`).
-- Acceptance:
-  - Two blocks with coincident + concentric mates solve to a unique pose; residual < 1e-9.
-  - Over-constrained assemblies report the conflicting mate ids, not a generic failure.
-  - Moving a component re-runs clash detection and the BOM updates quantities.
+- **Shipped this cycle:** `cad-assembly` — rigid poses (quaternion), feature frames, and
+  `concentric`/`coincident`/`distance` mates over a parent/child tree. Convergence requires every
+  mate ≤ 1e-9 mm and 1e-9 rad measured at the final pose; contradictory mates return
+  `NotConverged` naming the worst mate and residual, never a best-effort pose. A pin-in-hole fixture
+  solves to the analytically predicted pose (block origin `[0, 0, 10]`, hole `+x` → pin `+z`) in one
+  iteration. `atlas assembly solve --job JOB.json [--out SOLUTION.json]` is the interface (exit 2 for
+  a malformed job, 3 for a refusal), and `scripts/check-assembly-mates.py` recomputes every residual
+  from the emitted poses in CI, independently of the solver.
+- **Still absent:** assembly document and component instances with transforms, `angle`/`tangent`/
+  `parallel`/`perpendicular` mates, degrees-of-freedom reporting, exploded views, mate-driven clash
+  re-runs and BOM quantity updates, and the studio/UI integration through `assembly.*` commands.
+- Acceptance still to meet: the clash/BOM behaviour above, and a measured 1,000-instance solve.
 - Competitor bar: Onshape assemblies with configurations and center-of-mass tracking; SOLIDWORKS
   large-assembly performance. We start with correctness, then measure solve time on 1,000 instances.
 
@@ -207,7 +212,7 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 |---:|---|---|---|
 | 1 | M1 analytic STEP | — | **box shipped**; cylinder waits on exact circular edges |
 | 2 | M2 3D features | M1 (validation via exchange) | fillet on box passes volume test |
-| 3 | M3 assemblies | M2 (component solids) | mate solver converges on two-block fixture |
+| 3 | M3 assemblies | M2 (component solids) | **solver + independent residual check shipped**; document/UI and clash re-runs remain |
 | 4 | M4 documentation | M3 (assembly views) | GD&T data model lands |
 | 5 | M5 5-axis CAM | M3 (fixtures) | collision validator covers holder |
 | 6 | M6 identity | — (parallel) | **local password auth shipped**; SSO and revisions remain |

@@ -39,6 +39,11 @@ cargo clippy "${OFFLINE[@]}" --workspace --all-targets -j "$JOBS" -- -D warnings
 step "workspace tests"
 cargo test "${OFFLINE[@]}" --workspace -j "$JOBS"
 
+step "assembly mates (independent residual recomputation)"
+cargo run "${OFFLINE[@]}" -q -p cad-cli --bin atlas -- assembly solve \
+  --job testdata/assembly/pin-in-hole.json --out target/assembly-solved.json
+python3 scripts/check-assembly-mates.py target/assembly-solved.json
+
 step "analytic kernel corpus"
 cargo run "${OFFLINE[@]}" -q -p cad-kernel-truck --example corpus
 

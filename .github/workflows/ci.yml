@@ -71,6 +71,12 @@ jobs:
           python3 scripts/check-step-occt.py \
             target/step-fixtures/box.stp --expect-faces 6 --expect-volume 1000
 
+      - name: solve an assembly and recompute its residuals independently
+        run: |
+          cargo run -q -p cad-cli --bin atlas -- assembly solve \
+            --job testdata/assembly/pin-in-hole.json --out target/assembly-solved.json
+          python3 scripts/check-assembly-mates.py target/assembly-solved.json
+
       - name: encode a real MP4 and measure loudness
         run: |
           cargo test -p atlas-media-core --lib

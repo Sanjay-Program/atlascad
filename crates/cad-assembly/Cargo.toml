@@ -1,0 +1,20 @@
+[package]
+name = "cad-assembly"
+description = "Assembly mates: rigid poses, feature frames and a tree solver that lands parts on the analytically predicted pose or refuses."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "cad_assembly"
+path = "src/lib.rs"
