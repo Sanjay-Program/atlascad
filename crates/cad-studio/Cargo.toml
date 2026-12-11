@@ -42,6 +42,7 @@ atlas-audio.workspace = true
 atlas-interchange.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+argon2.workspace = true
 
 [dev-dependencies]
 # The HTTP tests reopen a saved project to prove that provenance survives a restart.

@@ -30,6 +30,8 @@ pub enum AuditAction {
     ComplianceReportGenerated,
     /// Artifact exported (STEP AP242, DXF, binary STL, PDF).
     ArtifactExported,
+    /// A sign-in attempt, granted or denied.
+    Authentication,
 }
 
 impl AuditAction {
@@ -47,6 +49,7 @@ impl AuditAction {
             Self::EcoApproved => "ECO Approved",
             Self::ComplianceReportGenerated => "Compliance Report Generated",
             Self::ArtifactExported => "Artifact Exported",
+            Self::Authentication => "Authentication",
         }
     }
 }

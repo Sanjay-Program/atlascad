@@ -1,6 +1,6 @@
 # AtlasCAD Competitive Program
 
-**As of:** 2026-12-10. **Commit:** `50aa04b` (M1 planar AP242 and M8 media shipped).
+**As of:** 2026-12-10. **Commit:** `50aa04b` plus the local-identity change (M1 planar AP242, M8 media, M6 local auth shipped).
 
 This document turns the December 2026 competitor research into a sequenced program. It is written
 against what this repository verifies, not against marketing pages: the authoritative lists are
@@ -27,7 +27,7 @@ a plausible payload is not done.
 | Data/AI | Typed 192-command registry, 187 MCP tools resolving to real executors, provenance, audit log | Real identity/SSO, durable multi-user collaboration, cloud sync |
 | Media | 3-way grade baked to a real 17³ `.cube` LUT; NLE timeline with OTIO; **24-frame 320×240 H.264 render of the document mesh, ffprobe-verified, with measured EBU R128 loudness and an MP4 download** | Decode, ProRes/AV1, GPU encode |
 
-Verified evidence at this commit: 1,080 workspace tests in 119 suites, 63/63 studio HTTP tests,
+Verified evidence at this commit: 1,088 workspace tests in 119 suites, 64/64 studio HTTP tests,
 1,579 live-demo assertions (`scripts/live-demo.py`, exit 0), an Open CASCADE round-trip of the
 analytic STEP writer (6 faces, 1000.000000 mm³), an ffprobe-verified 24-frame H.264 render with
 measured EBU R128 loudness, clippy `-D warnings`, fmt clean.
@@ -151,17 +151,21 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
   - A deliberately impossible orientation is refused with the offending segment index.
 - Competitor bar: Fusion/Onshape CAM; our claim must be verified simulation, not feature count.
 
-### M6 — Identity and collaboration
+### M6 — Identity and collaboration — *partially shipped*
 
 **Outcome:** a second user can be granted scoped access and every change is attributable.
 
-- Scope: real credential verification (password + TOTP or OIDC), role enforcement at the handler,
-  per-document revisions with conflict detection, comments anchored to entities.
-- Interface: `/api/auth/*`, `/api/documents/{id}/revisions`, `/api/comments`.
-- Acceptance:
-  - Wrong password, expired token and insufficient role each return 401/403 and write an audit row.
-  - Two clients editing the same revision: the second save returns 409 with the conflicting fields.
-- Note: README SSO/RBAC claims must stay out of marketing until this module's tests pass.
+- **Shipped this cycle:** Argon2id password accounts persisted beside the project, random 256-bit
+  bearer sessions with a 12-hour expiry, `401` + audit row on a wrong password, and opt-in
+  `--require-auth` enforcement at the router: every `/api/*` call except health and sign-in needs a
+  verified session, and `Viewer` writes are `403`. The demo identity switch is refused in that
+  mode. Integration test: no session `401`, demo switch `401`, wrong password `401`, Viewer `403`,
+  engineer `200`, account survives a restart.
+- **Still absent:** SSO/OIDC (refused with `501`), MFA, password reset, per-document revisions with
+  `409` conflict detection, and comments anchored to entities with attribution. The README and
+  `docs/ENTERPRISE_IDENTITY_AND_RBAC.md` now state this rather than claiming SSO.
+- Interface: `/api/auth/register`, `/api/auth/login`, `Authorization: Bearer`, `--require-auth`.
+- Acceptance still to meet: expired token `401`, revision conflict `409`, SSO adapter.
 
 ### M7 — Performance and scale
 
@@ -206,7 +210,7 @@ acceptance tests. Modules are ordered so that later ones do not depend on unveri
 | 3 | M3 assemblies | M2 (component solids) | mate solver converges on two-block fixture |
 | 4 | M4 documentation | M3 (assembly views) | GD&T data model lands |
 | 5 | M5 5-axis CAM | M3 (fixtures) | collision validator covers holder |
-| 6 | M6 identity | — (parallel) | auth tests written before code |
+| 6 | M6 identity | — (parallel) | **local password auth shipped**; SSO and revisions remain |
 | 7 | M7 performance | M2, M3 | benchmarks exist to regress |
 | 8 | M8 media | — (parallel) | **shipped**: ffprobe-verified H.264 + R128 |
 

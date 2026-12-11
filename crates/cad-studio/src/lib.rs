@@ -25,6 +25,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod credentials;
 mod http;
 
 use cad_contract::capability::KernelInfo;
@@ -681,6 +682,10 @@ pub struct AuthSession {
     pub expires_at: u64,
     pub ip_address: String,
     pub user_agent: String,
+    /// True only when a password was checked. A demo identity switch is not a credential, so it
+    /// must never satisfy `--require-auth`.
+    #[serde(default)]
+    pub verified: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -757,6 +762,13 @@ struct StudioState {
     auth_users: HashMap<String, AuthUser>,
     /// Active authenticated sessions.
     auth_sessions: HashMap<String, AuthSession>,
+    /// Argon2id password hashes, persisted beside the project.
+    credentials: credentials::CredentialStore,
+    /// Where `credentials` is written.
+    credentials_path: PathBuf,
+    /// When set, every `/api/*` request except health and sign-in needs a verified session, and
+    /// read-only roles cannot change the document. Off by default so a loopback demo keeps working.
+    require_auth: bool,
     /// Headless CI/CD and developer API keys / Personal Access Tokens.
     api_keys: Vec<ApiKeyRecord>,
     /// Current active authenticated user ID.
@@ -994,6 +1006,7 @@ impl StudioState {
                 expires_at: now_unix_secs() + 720 * 3600,
                 ip_address: "127.0.0.1".to_string(),
                 user_agent: "AtlasCAD Studio Web Client".to_string(),
+                verified: false,
             },
         );
 
@@ -1012,6 +1025,10 @@ impl StudioState {
                 "sim:hypersonic".into(),
             ],
         }];
+
+        let credentials_path = credentials::CredentialStore::path_for(&path);
+        let credentials = credentials::CredentialStore::load(&credentials_path)
+            .map_err(|e| StudioError::Io(e.to_string()))?;
 
         let mut state = StudioState {
             saved_revision,
@@ -1043,6 +1060,9 @@ impl StudioState {
             collab_comments,
             auth_users,
             auth_sessions,
+            credentials,
+            credentials_path,
+            require_auth: false,
             api_keys,
             active_user_id: "usr_sanjay".to_string(),
             pbr_materials: BTreeMap::new(),
@@ -15726,6 +15746,12 @@ namespace AtlasCAD.Unity
 
         serde_json::to_value(serde_json::json!({
             "authenticated": self.active_user_id != "usr_guest",
+            "accounts": self.credentials.len(),
+            "credential_store": if self.credentials.is_empty() {
+                "empty"
+            } else {
+                "configured"
+            },
             "user": active_user,
             "teams": teams,
             "users": users,
@@ -15765,6 +15791,69 @@ namespace AtlasCAD.Unity
                 "SSO via {provider} is not configured: this build has no identity provider adapter. \
                  Sign-in is a local demo identity switch only."
             )));
+        }
+        // A password is checked against the Argon2id store. This is the only path that produces a
+        // session `--require-auth` accepts.
+        if let Some(password) = req.password.as_deref() {
+            let email = req.email.as_deref().ok_or_else(|| {
+                StudioError::BadRequest(
+                    "an email is required when signing in with a password".into(),
+                )
+            })?;
+            let Some(credential) = self.credentials.verify(email, password) else {
+                self.audit_chain.record(
+                    now_unix_secs(),
+                    "auth",
+                    atlas_audit::action::AuditAction::Authentication,
+                    "User",
+                    email.to_string(),
+                    serde_json::json!({ "result": "denied", "reason": "invalid_credentials" }),
+                );
+                return Err(StudioError::Unauthorized);
+            };
+            let user = self
+                .auth_users
+                .get(&credential.user_id)
+                .cloned()
+                .unwrap_or_else(|| auth_user_from_credential(credential));
+            self.auth_users.insert(user.user_id.clone(), user.clone());
+            self.active_user_id = user.user_id.clone();
+            let token = credentials::session_token();
+            self.auth_sessions.insert(
+                token.clone(),
+                AuthSession {
+                    token: token.clone(),
+                    user_id: user.user_id.clone(),
+                    created_at: now_unix_secs(),
+                    expires_at: now_unix_secs() + 12 * 3600,
+                    ip_address: "127.0.0.1".to_string(),
+                    user_agent: "AtlasCAD Studio Web Client".to_string(),
+                    verified: true,
+                },
+            );
+            self.audit_chain.record(
+                now_unix_secs(),
+                "auth",
+                atlas_audit::action::AuditAction::Authentication,
+                "User",
+                user.user_id.clone(),
+                serde_json::json!({ "result": "granted", "method": "password" }),
+            );
+            return serde_json::to_value(serde_json::json!({
+                "success": true,
+                "token": token,
+                "user": user,
+                "credential_verified": true,
+                "authentication": "password",
+                "message": format!("Signed in as {} ({})", user.name, user.role),
+            }))
+            .map_err(|e| StudioError::Json(e.to_string()));
+        }
+
+        // A demo identity switch is not a credential. With `--require-auth` it is refused rather
+        // than becoming a way around the password check.
+        if self.require_auth {
+            return Err(StudioError::Unauthorized);
         }
         if self.share.is_some() {
             return Err(StudioError::Unavailable(
@@ -15849,6 +15938,7 @@ namespace AtlasCAD.Unity
                 expires_at: now_unix_secs() + 720 * 3600,
                 ip_address: "127.0.0.1".to_string(),
                 user_agent: "AtlasCAD Studio Web Client".to_string(),
+                verified: false,
             },
         );
 
@@ -15882,6 +15972,32 @@ namespace AtlasCAD.Unity
     }
 
     fn auth_register(&mut self, req: RegisterRequest) -> Result<serde_json::Value, StudioError> {
+        if let Some(password) = req.password.as_deref() {
+            let email = req.email.as_str();
+            let role = req.role.as_deref().unwrap_or("Design Engineer");
+            let credential = self
+                .credentials
+                .register(email, password, req.name.as_str(), role, now_unix_secs())
+                .map_err(|error| StudioError::BadRequest(error.to_string()))?;
+            self.credentials
+                .save(&self.credentials_path)
+                .map_err(|error| StudioError::Io(error.to_string()))?;
+            let user = auth_user_from_credential(&credential);
+            self.auth_users.insert(user.user_id.clone(), user.clone());
+            return serde_json::to_value(serde_json::json!({
+                "success": true,
+                "user": user,
+                "credential_verified": false,
+                "authentication": "password",
+                "message": "Account created. Sign in with the password you chose.",
+            }))
+            .map_err(|e| StudioError::Json(e.to_string()));
+        }
+        if self.require_auth {
+            return Err(StudioError::BadRequest(
+                "registration requires a password when --require-auth is on".into(),
+            ));
+        }
         let user_id = format!(
             "usr_{}",
             std::time::SystemTime::now()
@@ -16096,6 +16212,9 @@ pub struct ShareOptions {
     pub token: Option<String>,
     /// The host (an IP or a name) a colleague should use. `None` falls back to the bound address.
     pub host: Option<String>,
+    /// Require a verified password session for every `/api/*` request except health and sign-in,
+    /// and block document changes from read-only roles. Off by default for a loopback demo.
+    pub require_auth: bool,
 }
 
 /// A running studio. Dropping it stops the listener and joins the accept thread.
@@ -16200,6 +16319,7 @@ pub fn start_with_options(
     options: ShareOptions,
 ) -> Result<StudioHandle, StudioError> {
     let mut state = StudioState::new(project, path, recovered)?;
+    state.require_auth = options.require_auth;
     let bind = options.bind.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     // A token means the operator wants a guarded session, even when the socket is loopback. That is
     // the deployment shape in deploy/: a TLS proxy on the same host forwards to 127.0.0.1, so
@@ -16392,6 +16512,9 @@ fn route(state: &Arc<Mutex<StudioState>>, request: &http::Request, port: u16) ->
         && !liveness
         && let Err(error) = require_share_token(request, share)
     {
+        return error_response(&error);
+    }
+    if let Err(error) = require_verified_session(state, request, path) {
         return error_response(&error);
     }
     match (request.method.as_str(), path) {
@@ -20206,7 +20329,6 @@ struct LoginRequest {
     #[serde(default)]
     email: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
     password: Option<String>,
     #[serde(default)]
     user_id: Option<String>,
@@ -20223,7 +20345,6 @@ struct RegisterRequest {
     name: String,
     email: String,
     #[serde(default)]
-    #[allow(dead_code)]
     password: Option<String>,
     #[serde(default)]
     role: Option<String>,
@@ -21442,6 +21563,34 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// The session user for a verified credential, with permissions derived from the role.
+fn auth_user_from_credential(credential: &credentials::Credential) -> AuthUser {
+    let mut permissions = vec!["cad:read".to_string(), "cad:export".to_string()];
+    if credentials::can_write(&credential.role) {
+        permissions.push("cad:mutate".to_string());
+        permissions.push("collab:comment".to_string());
+    }
+    AuthUser {
+        user_id: credential.user_id.clone(),
+        name: credential.name.clone(),
+        email: credential.email.clone(),
+        role: credential.role.clone(),
+        team_id: "team_aero_structures".to_string(),
+        team_name: "Aerospace & Hypersonic Structures".to_string(),
+        org_id: "org_enterprise_01".to_string(),
+        org_name: "AtlasCAD Advanced Engineering Lab".to_string(),
+        avatar_color: "#8b5cf6".to_string(),
+        plan_tier: "Local Account".to_string(),
+        plan_seats: 1,
+        plan_expiry: "".to_string(),
+        license_key: "ATLAS-LOCAL-ACCOUNT".to_string(),
+        permissions,
+        mfa_enabled: false,
+        sso_provider: None,
+        created_at: credential.created_at,
+    }
+}
+
 /// A media render failed: a missing tool is a refusal, a bad frame or a refused encode is not.
 fn video_error(error: atlas_media_core::MediaError) -> StudioError {
     match error {
@@ -21472,6 +21621,56 @@ fn tokens_match(presented: &str, expected: &str) -> bool {
         difference |= left ^ right;
     }
     difference == 0
+}
+
+/// Enforce `--require-auth`: every `/api/*` call except liveness and sign-in needs a session whose
+/// password was verified, and a read-only role cannot change the document.
+///
+/// The page and its assets are not `/api/`, so the browser can load the sign-in form before it has
+/// a token. A demo identity switch never satisfies this check: its session is `verified: false`.
+fn require_verified_session(
+    state: &Arc<Mutex<StudioState>>,
+    request: &http::Request,
+    path: &str,
+) -> Result<(), StudioError> {
+    let guard = state.lock().map_err(|_| StudioError::Lock)?;
+    if !guard.require_auth {
+        return Ok(());
+    }
+    if !path.starts_with("/api/") {
+        return Ok(());
+    }
+    if path == "/api/health"
+        || path == "/api/deploy/status"
+        || path == "/api/auth/login"
+        || path == "/api/auth/register"
+    {
+        return Ok(());
+    }
+
+    let token = request
+        .header("authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .ok_or(StudioError::Unauthorized)?;
+    let session = guard
+        .auth_sessions
+        .get(token)
+        .filter(|session| session.verified && session.expires_at > now_unix_secs())
+        .ok_or(StudioError::Unauthorized)?;
+
+    if matches!(request.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
+        let role = guard
+            .auth_users
+            .get(&session.user_id)
+            .map(|user| user.role.as_str())
+            .unwrap_or("Viewer");
+        if !credentials::can_write(role) {
+            return Err(StudioError::Forbidden);
+        }
+    }
+    Ok(())
 }
 
 fn require_share_token(request: &http::Request, share: &ShareAccess) -> Result<(), StudioError> {

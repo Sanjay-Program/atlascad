@@ -107,7 +107,7 @@ faces, and the error discipline is real. Neither is the problem.
 * The GPU viewport beyond headless Chrome with software rendering; no framerate claim.
 * `apps/cadcraft` and `apps/solidcraft` builds (host memory); they are not in the deployable artifact.
 * STEP/IGES — there is nothing to verify: the capability enum names them, no code implements them.
-* Multi-user, hosted, SSO, audit, TLS — not implemented.
+* Local password accounts exist (Argon2id, opt-in `--require-auth`); hosted multi-user, SSO, MFA, password reset and TLS termination in-process are not implemented.
 * Installers, code signing, auto-update — not implemented.
 * Advisory scanning (`cargo-audit`/`cargo-deny` not installed; no `deny.toml`, no CI configuration).
 

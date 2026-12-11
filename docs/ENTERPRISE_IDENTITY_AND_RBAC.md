@@ -1,6 +1,20 @@
 # Enterprise Identity, Authentication & Role-Based Access Control (RBAC)
 
-AtlasCAD features a production-ready, enterprise-grade Identity & Authentication subsystem engineered for multi-tenant engineering teams, confidential defense/aerospace contractors, and commercial engineering SaaS deployments.
+AtlasCAD has a **local** identity layer: Argon2id password accounts, random bearer sessions, and opt-in enforcement. It is not an enterprise IdP. SSO (SAML, Okta, Entra, Google Workspace) is **not implemented** and a request naming a provider is refused with `501`; there is no password reset by email, no MFA, and no hosted multi-tenant deployment.
+
+## Verified status (2026-12-10)
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Password storage | **Verified** | Argon2id PHC hashes in `<project>.users.json`, written atomically; the plaintext is never stored or returned. Unit tests cover hashing, wrong password, duplicate address, weak password, privileged self-service role, corrupt file and round-trip |
+| Sign-in | **Verified** | `POST /api/auth/login` with `email` + `password` returns `credential_verified: true` and a 256-bit random token; a wrong password is `401` and writes an `authentication` audit row |
+| Session enforcement | **Verified (opt-in)** | `cad-studio --require-auth`: every `/api/*` call except `/api/health`, `/api/deploy/status`, `/api/auth/login` and `/api/auth/register` needs `Authorization: Bearer <token>`; a demo identity switch is refused |
+| Role enforcement | **Verified (opt-in)** | A `Viewer` session gets `403` on `POST`/`PUT`/`PATCH`/`DELETE`; a `Design Engineer` session succeeds. Integration test asserts both |
+| SSO / IdP | **Absent** | refused with `501`; no adapter exists |
+| MFA / password reset | **Absent** | not implemented |
+| Multi-tenant hosting | **Absent** | one local studio per process; team data is a UI model |
+
+The rest of this document describes the intended enterprise design and the demo role model. Where it says "production-ready" or "SSO support", read it as a design target, not a shipped capability; the table above is the shipped state.
 
 ---
 
@@ -29,7 +43,7 @@ flowchart TD
 - **Zero-Friction Role Switching**: 1-click test identities enable instant testing of different permission levels across `Chief Architect`, `Lead Engineer`, `Design Engineer`, and `Reviewer` roles.
 - **Multi-Tenant Team Workspaces**: Seamless switching between operational teams (`team_aero_structures`, `team_propulsion`, `team_robotics`, `team_compliance`, `personal_sandbox`).
 - **Personal Access Tokens (PAT)**: Headless developer API keys for Python SDK automation, automated CI/CD batch testing, and CAD container pipelines.
-- **Enterprise SSO Support**: Standardized identity contracts for SAML 2.0, Microsoft Entra ID (Azure AD), Okta, and Google Workspace.
+- **SSO (design target, not shipped)**: the contracts for SAML 2.0, Microsoft Entra ID, Okta and Google Workspace are described here, but no adapter exists and every SSO sign-in is refused with `501`.
 - **Integrated Audit Trail**: Every identity mutation, session token issuance, and team switch is anchored into the ISO 9001 / AS9100 cryptographic audit chain.
 
 ---
@@ -72,7 +86,7 @@ AtlasCAD includes native validation and enforcement for the **$2,000 / Year Comm
 
 ### Identity & Profile
 - `GET /api/auth/me`: Returns current authenticated identity, active team, license status, seat usage, and organizational directory.
-- `POST /api/auth/login`: Authenticate via user ID (quick-switch), email/password, or SSO provider token.
+- `POST /api/auth/login`: Verify `email` + `password` against the Argon2id store and return a bearer token. Without a password this is a demo identity switch, refused when `--require-auth` is on. An `sso_provider` is refused with `501`.
 - `POST /api/auth/register`: Provision a new organizational seat with custom role and team assignment.
 - `POST /api/auth/logout`: Invalidate session and transition to Guest Reviewer mode.
 - `POST /api/auth/switch-team`: Dynamically switch the user's active engineering team workspace.

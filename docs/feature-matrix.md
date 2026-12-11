@@ -90,7 +90,7 @@ No row claims parity with AutoCAD, SolidWorks, Inventor or Onshape. No row claim
 
 | Capability | Status | Note and evidence |
 |---|---|---|
-| Identity and sessions | **Partial / demo only** | Login switches a local demo identity; `credential_verified` is false, SSO is refused, and shared instances refuse login (PR-004) |
+| Identity and sessions | **Verified locally; SSO absent** | `POST /api/auth/register` stores an Argon2id hash in `<project>.users.json`; `POST /api/auth/login` verifies it and returns a 256-bit bearer token with `credential_verified: true`; a wrong password is `401` plus an audit row. `--require-auth` makes every `/api/*` call except health/sign-in require a verified session and returns `403` for `Viewer` writes; the integration test covers no-session, demo-switch refusal, wrong password, Viewer `403`, engineer success and restart persistence. SSO is refused with `501`; no MFA or password reset |
 | Token-gated sharing | **Verified** | Share mode binds `0.0.0.0` only with a token; 4 share assertions in `simulate.sh` |
 | Audit trail | **Verified** | Double-round FNV-1a tamper-evident chain with integrity verification; exposed as traceability, not compliance |
 | Collaboration presence, locks, comments | **Partial** | In-memory optimistic leases and comments; no CRDT merge or durable multi-user history |

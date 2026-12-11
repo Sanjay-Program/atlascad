@@ -2066,6 +2066,7 @@ fn a_shared_studio_requires_its_token_and_keeps_the_same_origin_rule()
             bind: Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
             token: Some("0123456789abcdef0123456789abcdef".into()),
             host: Some("192.168.1.20".into()),
+            require_auth: false,
         },
     )?;
     let addr = handle.addr();
@@ -2245,6 +2246,7 @@ fn a_proxied_shared_studio_accepts_https_edits_and_refuses_another_site()
             bind: Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
             token: Some(token.into()),
             host: Some("cad.example.com".into()),
+            require_auth: false,
         },
     )?;
     let addr = handle.addr();
@@ -2312,6 +2314,7 @@ fn a_loopback_studio_with_a_token_requires_it() -> Result<(), Box<dyn std::error
             bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
             token: Some(token.into()),
             host: Some("cad.example.com".into()),
+            require_auth: false,
         },
     )?;
     let addr = handle.addr();
@@ -2426,6 +2429,7 @@ fn a_shared_studio_protects_the_drawing_and_its_dxf_like_every_other_route()
             bind: Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
             token: Some("0123456789abcdef0123456789abcdef".into()),
             host: Some("192.168.1.20".into()),
+            require_auth: false,
         },
     )?;
     let addr = handle.addr();
@@ -12685,5 +12689,153 @@ fn the_master_workflow_builds_the_solid_its_cad_step_names()
         "the workflow's solid must be part of the document, got {model_volume}"
     );
 
+    Ok(())
+}
+
+/// Real password sign-in and the `--require-auth` boundary.
+///
+/// The demo identity switch is not a credential: with required auth it must fail, a wrong password
+/// must fail, and a Viewer session must not be able to POST a command. The account survives a
+/// restart because the Argon2id store is written beside the project.
+#[test]
+fn password_sessions_and_required_auth() -> Result<(), Box<dyn std::error::Error>> {
+    use cad_studio::{ShareOptions, start_with_options};
+    use std::net::{IpAddr, Ipv4Addr};
+
+    let dir = TempDir::new()?;
+    let path = dir.path().join("auth.zcad");
+    let project = default_project("auth", [10.0, 10.0, 10.0])?;
+    project.save(&path)?;
+    let options = || ShareOptions {
+        bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        token: None,
+        host: None,
+        require_auth: true,
+    };
+    let handle = start_with_options(project, path.clone(), 0, None, options())?;
+    let addr = handle.addr();
+
+    // 1. No session: the document is not served.
+    assert_eq!(get(addr, "/api/state")?.status, 401);
+    // 2. A demo identity switch cannot bypass the password check.
+    assert_eq!(
+        post(addr, "/api/auth/login", r#"{"demo_user":"usr_sanjay"}"#)?.status,
+        401
+    );
+    // 3. Register a read-only account.
+    let registered = post(
+        addr,
+        "/api/auth/register",
+        r#"{"name":"Vera","email":"vera@example.com","password":"correct horse battery","role":"Viewer"}"#,
+    )?;
+    assert_eq!(
+        registered.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&registered.body)
+    );
+    assert_eq!(json(&registered)?["user"]["role"], "Viewer");
+
+    // 4. A wrong password is 401 and says nothing about which part was wrong.
+    let wrong = post(
+        addr,
+        "/api/auth/login",
+        r#"{"email":"vera@example.com","password":"not the password"}"#,
+    )?;
+    assert_eq!(wrong.status, 401);
+    assert!(!String::from_utf8_lossy(&wrong.body).contains("vera"));
+
+    // 5. The right password returns a verified session.
+    let login = post(
+        addr,
+        "/api/auth/login",
+        r#"{"email":"vera@example.com","password":"correct horse battery"}"#,
+    )?;
+    assert_eq!(login.status, 200);
+    let login_json = json(&login)?;
+    assert_eq!(login_json["credential_verified"], true);
+    assert_eq!(login_json["authentication"], "password");
+    let viewer_token = login_json["token"].as_str().ok_or("token")?.to_string();
+    assert!(viewer_token.starts_with("atlas_sess_"));
+    assert_ne!(viewer_token, "atlas_sess_usr_sanjay");
+
+    let origin = origin(addr);
+    let bearer = format!("Bearer {viewer_token}");
+    let state = request(
+        addr,
+        "GET",
+        "/api/state",
+        &[("Origin", &origin), ("Authorization", &bearer)],
+        &[],
+    )?;
+    assert_eq!(state.status, 200);
+
+    // 6. A Viewer cannot POST a command, even with a valid session.
+    let denied = request(
+        addr,
+        "POST",
+        "/api/commands/execute",
+        &[
+            ("Origin", &origin),
+            ("Content-Type", "application/json"),
+            ("Authorization", &bearer),
+        ],
+        br#"{"command_id":"export.step.cad","arguments":{"representation":"tessellated"}}"#,
+    )?;
+    assert_eq!(denied.status, 403);
+
+    // 7. A Design Engineer can.
+    assert_eq!(
+        post(
+            addr,
+            "/api/auth/register",
+            r#"{"name":"Dev","email":"dev@example.com","password":"another long password","role":"Design Engineer"}"#,
+        )?
+        .status,
+        200
+    );
+    let engineer = post(
+        addr,
+        "/api/auth/login",
+        r#"{"email":"dev@example.com","password":"another long password"}"#,
+    )?;
+    let engineer_token = json(&engineer)?["token"]
+        .as_str()
+        .ok_or("token")?
+        .to_string();
+    let engineer_bearer = format!("Bearer {engineer_token}");
+    let allowed = request(
+        addr,
+        "POST",
+        "/api/commands/execute",
+        &[
+            ("Origin", &origin),
+            ("Content-Type", "application/json"),
+            ("Authorization", &engineer_bearer),
+        ],
+        br#"{"command_id":"export.step.cad","arguments":{"representation":"tessellated"}}"#,
+    )?;
+    assert_eq!(
+        allowed.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&allowed.body)
+    );
+
+    // 8. The account survives a restart: the store is on disk, not in memory.
+    drop(handle);
+    let project = default_project("auth", [10.0, 10.0, 10.0])?;
+    let handle = start_with_options(project, path.clone(), 0, None, options())?;
+    let login = post(
+        handle.addr(),
+        "/api/auth/login",
+        r#"{"email":"vera@example.com","password":"correct horse battery"}"#,
+    )?;
+    assert_eq!(
+        login.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&login.body)
+    );
     Ok(())
 }

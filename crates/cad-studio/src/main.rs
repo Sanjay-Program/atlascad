@@ -34,6 +34,7 @@ fn run() -> Result<(), String> {
     let mut token: Option<String> = None;
     let mut token_file: Option<PathBuf> = None;
     let mut auto_open = false;
+    let mut require_auth = false;
 
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -106,6 +107,7 @@ fn run() -> Result<(), String> {
                 }
             }
             "--share" => share = true,
+            "--require-auth" => require_auth = true,
             "--advertise" => {
                 let value = arguments
                     .next()
@@ -286,6 +288,7 @@ fn run() -> Result<(), String> {
             bind,
             token,
             host: advertised,
+            require_auth,
         },
     )
     .map_err(|error| error.to_string())?;
@@ -395,6 +398,7 @@ fn usage() {
     println!(
         "  --share                Bind 0.0.0.0 with secure token for LAN / remote collaboration"
     );
+    println!("  --require-auth         Require a verified password session for every API call");
     println!(
         "  --advertise HOST       Set public hostname in generated share link ($STUDIO_PUBLIC_HOST)"
     );

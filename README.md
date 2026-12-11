@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.94%2B-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-Proprietary%20%2F%20Commercial-blue.svg)](LICENSE)
 [![Safety](https://img.shields.io/badge/Unsafe%20Code-FORBIDDEN-brightgreen.svg)](#security-and-safety)
-[![Tests Passing](https://img.shields.io/badge/Tests-1080%20Passed%20(100%25)-success.svg)](#testing-and-verification)
+[![Tests Passing](https://img.shields.io/badge/Tests-1088%20Passed%20(100%25)-success.svg)](#testing-and-verification)
 [![Assertions](https://img.shields.io/badge/Assertions-1%2C206%20Verified-success.svg)](#testing-and-verification)
 
 AtlasCAD is a modern, high-performance, local-first engineering workspace built in memory-safe Rust with WebGL 2.0 visualization. It unites parametric 3D B-Rep CAD, precision 2D drafting, multiphysics engineering simulation (FEA, thermal, modal, chemical reacting flows), 3-axis CNC CAM, an interactive 6-DOF aerodynamic flight physics simulator, a content-addressed multi-tier asset store, and real-time multi-user collaboration.
@@ -26,7 +26,7 @@ Designed as an enterprise-grade alternative to legacy CAD suites (AutoCAD, Autod
 | **Multiphysics CAE & CAM** | Sold as expensive separate add-on packages (\$3k–\$10k/seat) | **Built-in Multiphysics**: Linear static FEA, modal vibration, thermal conduction, multi-species CFD & 3-axis G-code CAM |
 | **Aerospace Simulation** | Requires separate expensive CFD tools (ANSYS Fluent / Star-CCM+) | **Built-in 6-DOF Flight Simulator**: US Standard Atmosphere 1976, supersonic wave drag, afterburner shock diamonds & 60 FPS video export |
 | **Interchange Standards** | Proprietary DWG/RVT/SLDPRT; lossy imports | **ISO 10303 STEP AP242 analytic (planar bodies) and AP214 faceted, DXF R12, ASTM 3MF, glTF 2.0, DaVinci Resolve OpenUSD, Unity 3D** |
-| **Identity & Access Control** | Opaque node-locked licenses or expensive FlexLM license servers | **Enterprise RBAC & Multi-Tenant SSO**: 1-click test roles, team workspace switching, personal access tokens (PAT), and native \$2k/yr enterprise license enforcement |
+| **Identity & Access Control** | Opaque node-locked licenses or expensive FlexLM license servers | **Local Argon2id password accounts** with 12-hour bearer sessions and opt-in `--require-auth` enforcement (read-only Viewer role blocked from mutating APIs); team workspaces, personal access tokens, and license records. SSO/IdP is **not implemented** and is refused, not simulated |
 | **Memory Safety** | Legacy C/C++ codebase prone to memory leaks and memory-corruption vulnerabilities | **`#![forbid(unsafe_code)]` in 100% of platform Rust code** |
 
 ---
@@ -87,8 +87,11 @@ flowchart TD
 - **Optimistic Entity Leases**: Lock individual bodies or features during active editing (`POST /api/collab/lock`) with auto-expiring leases, preventing edit collisions while allowing simultaneous team inspection and simulation.
 - **3D Spatial Review Pin Threads**: Place pin comments anchored to 3D Cartesian coordinates $[X, Y, Z]$ on the model surface. Supports threaded review discussions, timestamping, author badges, and `Open` $\to$ `Resolved` engineering sign-off workflows.
 
-### Pillar 6: Production Identity, RBAC, Multi-Tenant SSO & Developer API Keys
-- **1-Click Test Role Switching**: Instantly toggle between *Chief Architect* (`usr_sanjay`), *Lead Propulsion Engineer* (`usr_elena`), *Robotics Lead* (`usr_marcus`), and *Airworthiness Reviewer* (`usr_sara`) to test granular permission sets.
+### Pillar 6: Local Identity, RBAC Enforcement & Developer API Keys
+- **Real Password Accounts**: `POST /api/auth/register` stores an Argon2id hash beside the project (`<project>.users.json`); `POST /api/auth/login` verifies it and issues a random 256-bit bearer session with a 12-hour expiry. A wrong password is `401` and writes an audit row.
+- **Opt-in Session Enforcement**: `cad-studio --require-auth` makes every `/api/*` call except health and sign-in require a verified session, and blocks `POST`/`PUT`/`PATCH`/`DELETE` from the read-only `Viewer` role with `403`. The demo identity switch is refused in this mode.
+- **1-Click Demo Role Switching** (without `--require-auth`): toggle between *Chief Architect* (`usr_sanjay`), *Lead Propulsion Engineer* (`usr_elena`), *Robotics Lead* (`usr_marcus`), and *Airworthiness Reviewer* (`usr_sara`) to explore the permission sets. This is a UI role switch, not an access boundary.
+- **SSO is not implemented**: a request naming a SAML/Okta/Entra provider returns `501` rather than a fabricated session.
 - **Enterprise Multi-Tenant Teams**: Dynamic workspace switching across aerospace structures, scramjet propulsion, precision mechatronics, compliance audit, and private sandboxes.
 - **Personal Access Tokens (PAT)**: Headless developer API keys (`POST /api/auth/api-keys`) for Python SDK pipelines, automated CLI batch processing, and CI/CD quality gates.
 - **Read-Only Review Mode Enforcement**: Automatically restricts geometry mutation tools for reviewer/inspector roles while preserving measurements, sectioning, FEA inspection, and 3D pin reviews.
@@ -260,7 +263,7 @@ The `cad-studio` binary exposes a comprehensive, self-documenting HTTP REST API:
 AtlasCAD enforces the highest standards of software verification and safety:
 
 - **`#![forbid(unsafe_code)]`**: Unsafe code is forbidden across all platform crates.
-- **Comprehensive Test Suite**: 1,080 workspace tests passing (119 suites), including 63 out of 63 HTTP integration tests in `crates/cad-studio/tests/http_api.rs`, plus a 1,579-assertion live demo, an Open CASCADE round-trip of the analytic STEP writer, and an ffprobe-verified H.264 render in CI.
+- **Comprehensive Test Suite**: 1,088 workspace tests passing (119 suites), including 64 HTTP integration tests in `crates/cad-studio/tests/http_api.rs` (one of them the password/`--require-auth` boundary), plus a 1,579-assertion live demo, an Open CASCADE round-trip of the analytic STEP writer, and an ffprobe-verified H.264 render in CI.
 - **Exhaustive Verification Script**: `python3 scripts/full-check.py` validates **1,206 assertions** across sketch profiles, Boolean operations, drafting, FEA simulation, CAM toolpaths, audit chains, asset store permissions, and collaboration locks.
 - **Zero Clippy Warnings**: Maintained under `cargo clippy --workspace --all-targets --all-features -- -D warnings`.
 
